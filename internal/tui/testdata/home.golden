@@ -1,4 +1,4 @@
-[1] list                                              [2] triage
+[1;36m[1] list[0m                                              [1;36m[2] triage[0m
 
 ⠀⠀⠀⠀⠀⠀⠀⢰⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⡄⠀⠀⠀⠀⠀
 ⠀⠹⣿⣿⣿⣿⡇⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⢠⣄⡀⠀⠀
@@ -12,7 +12,8 @@
 ⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠀⠀⠀⠀
 ⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 
-[3] show              [4] solve              [5] status
+[1;36m[3] show[0m              [1;36m[4] solve[0m              [1;36m[5] status[0m
 
-           [d] doctor     [a] auth     [?] help     [q] quit
-1 list  2 triage  3 show  4 solve  5 status  d doctor  a auth  ? help  q quit
+           [1;36m[d] doctor[0m     [1;36m[a] auth[0m     [1;36m[?] help[0m     [1;36m[q] quit[0m
+
+[2m1 list  2 triage  3 show  4 solve  5 status  d doctor  a auth  ? help  q quit[0m

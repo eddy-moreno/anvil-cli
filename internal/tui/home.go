@@ -22,14 +22,15 @@ const homeArt = "" +
 func HomeArt() string { return homeArt }
 
 // HomeScreen is the anvil with the main options around it.
+// Choices are bold cyan. The picture itself is not.
 func HomeScreen() string {
 	return strings.Join([]string{
-		"[1] list                                              [2] triage",
+		colorChoices("[1] list                                              [2] triage", "[1] list", "[2] triage"),
 		"",
 		homeArt,
 		"",
-		"[3] show              [4] solve              [5] status",
+		colorChoices("[3] show              [4] solve              [5] status", "[3] show", "[4] solve", "[5] status"),
 		"",
-		"           [d] doctor     [a] auth     [?] help     [q] quit",
+		colorChoices("           [d] doctor     [a] auth     [?] help     [q] quit", "[d] doctor", "[a] auth", "[?] help", "[q] quit"),
 	}, "\n")
 }

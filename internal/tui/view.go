@@ -82,7 +82,8 @@ func (m *Model) View() string {
 		b.WriteString(clipRunes(m.note, m.cols()))
 		b.WriteByte('\n')
 	}
-	b.WriteString(m.helpLine())
+	b.WriteByte('\n')
+	b.WriteString(hint(m.helpLine()))
 	b.WriteByte('\n')
 	return b.String()
 }

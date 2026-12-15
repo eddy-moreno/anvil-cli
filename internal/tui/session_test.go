@@ -16,12 +16,21 @@ import (
 )
 
 func TestHomeSnapshot(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
 	m := New(nil, false, Options{})
 	m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
 	got := m.View()
 	for _, line := range strings.Split(strings.TrimRight(got, "\n"), "\n") {
-		if runeLen(line) > 80 {
-			t.Errorf("line is %d columns: %s", runeLen(line), line)
+		if runeLen(stripANSI(line)) > 80 {
+			t.Errorf("line is %d columns: %s", runeLen(stripANSI(line)), stripANSI(line))
+		}
+	}
+	if !strings.Contains(got, option("[1] list")) || !strings.Contains(got, option("[q] quit")) {
+		t.Fatal("home choices are not marked as options")
+	}
+	for _, line := range strings.Split(HomeArt(), "\n") {
+		if strings.Contains(line, "\x1b") {
+			t.Fatal("anvil art must stay unstyled")
 		}
 	}
 	for _, line := range strings.Split(HomeArt(), "\n") {
@@ -86,8 +95,8 @@ func TestHelpBarsFit(t *testing.T) {
 		for step := 0; step <= 2; step++ {
 			m.statusStep = step
 			line := m.helpLine()
-			if runeLen(line) > 80 {
-				t.Errorf("help %d step %d is %d: %s", s, step, runeLen(line), line)
+			if runeLen(stripANSI(line)) > 80 {
+				t.Errorf("help %d step %d is %d: %s", s, step, runeLen(stripANSI(line)), stripANSI(line))
 			}
 			for _, r := range line {
 				if r > unicode.MaxASCII {
