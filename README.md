@@ -46,7 +46,15 @@ In the list, `/` cycles source, status, priority, and category. `t` triages the 
 
 ## Install on Windows (PowerShell 5.1)
 
-Install Go, then:
+If PowerShell says `go` is not recognized, Go is not installed or this window was opened before the installer updated PATH. Install it, then close PowerShell and open a new window:
+
+```powershell
+winget install --id GoLang.Go -e
+```
+
+In the new window, `go version` should print a version. If `winget` is not available, install the Windows MSI from https://go.dev/dl/ and open a new PowerShell window after it finishes. Go's installer adds `C:\Program Files\Go\bin` to PATH only for new windows.
+
+Then:
 
 ```powershell
 go install github.com/eddy-moreno/anvil-cli/cmd/anvil@latest

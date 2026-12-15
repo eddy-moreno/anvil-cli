@@ -61,7 +61,7 @@ func TestHomeSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got != string(want) {
+	if lf(got) != lf(string(want)) {
 		t.Fatalf("home screen snapshot mismatch\n--- got ---\n%s", got)
 	}
 	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
@@ -352,4 +352,10 @@ func TestQuit(t *testing.T) {
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatalf("%T", cmd())
 	}
+}
+
+// lf ignores the CRLF conversion Windows git applies to the golden file.
+func lf(s string) string {
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.ReplaceAll(s, "\r", "\n")
 }
