@@ -715,7 +715,7 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 	m.detail = msg.item
 	if errors.Is(msg.err, model.ErrAgentChat) {
 		m.err = ""
-		m.note = "FoundryAI can't draft replies from this connection right now. They're fixing it. Edit this reply, then press y to send."
+		m.note = "Automatic draft isn't available. The greeting below is the reply. Press e to write it, then y to send."
 		m.draft = msg.text
 		if strings.TrimSpace(m.draft) == "" {
 			m.draft = "Hi,\n\n"

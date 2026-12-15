@@ -45,6 +45,7 @@ func (m *Model) View() string {
 	if m.dry {
 		b.WriteString("DRY-RUN  nothing will be sent or changed\n")
 	}
+	m.writeNotices(&b)
 	if m.loading {
 		b.WriteString(m.loadMsg)
 		if m.loadMsg == "" {
@@ -74,6 +75,13 @@ func (m *Model) View() string {
 			b.WriteString(m.viewScroll(m.helpText, m.helpScroll))
 		}
 	}
+	b.WriteByte('\n')
+	b.WriteString(styleHelp(m.helpLine()))
+	b.WriteByte('\n')
+	return b.String()
+}
+
+func (m *Model) writeNotices(b *strings.Builder) {
 	for _, w := range m.warnings {
 		b.WriteString(m.paintedBlock(w, warnText))
 	}
@@ -81,12 +89,12 @@ func (m *Model) View() string {
 		b.WriteString(m.paintedBlock(m.err, warnText))
 	}
 	if m.note != "" {
-		b.WriteString(m.paintedBlock(m.note, func(s string) string { return s }))
+		paint := func(s string) string { return s }
+		if strings.Contains(m.note, "Automatic draft") || strings.Contains(m.note, "can't suggest") {
+			paint = hint
+		}
+		b.WriteString(m.paintedBlock(m.note, paint))
 	}
-	b.WriteByte('\n')
-	b.WriteString(styleHelp(m.helpLine()))
-	b.WriteByte('\n')
-	return b.String()
 }
 
 func (m *Model) paintedBlock(text string, paint func(string) string) string {
@@ -248,7 +256,9 @@ func (m *Model) viewTriage() string {
 
 func (m *Model) viewSolve() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "reply %s\n\n", m.detail.ID)
+	fmt.Fprintf(&b, "reply %s\n", m.detail.ID)
+	b.WriteString(hint("draft"))
+	b.WriteString("\n\n")
 	b.WriteString(m.viewScroll(m.draft, m.draftScroll))
 	return b.String()
 }

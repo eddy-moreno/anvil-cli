@@ -390,7 +390,7 @@ func TestAgentChatDownStillEdits(t *testing.T) {
 	if strings.Contains(view, "docker_max_total_sandboxes") || strings.Contains(view, "502") {
 		t.Fatalf("raw agent error leaked\n%s", view)
 	}
-	if !strings.Contains(view, "Hi Ada") || !strings.Contains(view, "can't draft") {
+	if !strings.Contains(view, "Hi Ada") || !strings.Contains(view, "Automatic draft") {
 		t.Fatalf("starter missing\n%s", view)
 	}
 	m = press(t, m, "esc", "t")

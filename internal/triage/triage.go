@@ -44,6 +44,9 @@ func Starter(it model.Item) string {
 	if name == "" || strings.EqualFold(name, "unknown") {
 		name = "there"
 	}
+	if title := strings.TrimSpace(it.Title); title != "" {
+		return "Hi " + name + ",\n\nAbout \"" + title + "\":\n\n"
+	}
 	return "Hi " + name + ",\n\n"
 }
 
