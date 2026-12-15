@@ -1,1 +1,193 @@
-# anvil-cli
+# anvil
+
+`anvil` is the inbox for Eddy Moreno, IT Operations at Groupon. It pulls requests from Jira, Asana, Gmail, and Google Chat into one place, suggests a priority and a category, and drafts a reply.
+
+Every read, every write, and every AI call goes through FoundryAI (FAI) at <https://foundryai.groupondev.com>. anvil does not call Jira, Asana, Google, or a model API itself. FAI records the usage.
+
+Running `anvil` with no arguments opens a session and stays there. `anvil menu` does the same thing. The subcommands (`list`, `triage`, `show`, `solve`, `status`, `doctor`, `auth`) are shortcuts for scripts.
+
+## The home screen
+
+The anvil is the one Eddy supplied. It is drawn with Braille patterns only (no emoji, no box-drawing). The labels around it are plain ASCII, so the menu is still readable when a font has no Braille glyphs. Windows Terminal and conhost on Windows 10 or later, with Consolas or Cascadia Mono, show the picture. The whole screen stays inside 80 columns.
+
+```
+⠀⠀⠀⠀⠀⠀⠀⢰⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⣶⡄⠀⠀⠀⠀⠀
+⠀⠹⣿⣿⣿⣿⡇⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⢠⣄⡀⠀⠀
+⠀⠀⠙⢿⣿⣿⡇⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⢸⣿⣿⡶⠀
+⠀⠀⠀⠀⠉⠛⠇⢸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡇⠸⠟⠋⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠸⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠿⠇⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢠⣶⣶⣶⣶⣶⣶⣶⣶⡀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⢀⣾⣿⣿⣿⣿⣿⣿⣿⣿⣷⡀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⣠⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣄⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⣀⣀⣈⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⣉⣁⣀⣀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+```
+
+Around that picture:
+
+| Key | Action |
+| --- | --- |
+| 1 | Request list. Scroll with the arrow keys. |
+| 2 | Triage untriaged requests. |
+| 3 | Open the list, then a request. |
+| 4 | Pick a request and draft a reply. |
+| 5 | Pick a request and change its status. |
+| d | Check the FoundryAI connection. |
+| a | Save a personal access token. |
+| ? | Help. |
+| q | Quit. esc goes back one screen. |
+
+In the list, `/` cycles source, status, priority, and category. `t` triages the selected request, `s` drafts a reply, `u` changes status. A reply is sent only after `y`. Status is saved only after `y`, and the source is updated only after a second `y`. `n` or esc leaves it unchanged.
+
+`$EDITOR` opens the draft. On Windows, when `EDITOR` is unset, that is notepad.
+
+`--dry-run` on the session, or on any subcommand, does not write, send, or transition anything.
+
+## Install on Windows (PowerShell 5.1)
+
+Install Go, then:
+
+```powershell
+go install github.com/eddy-moreno/anvil-cli/cmd/anvil@latest
+anvil auth login
+anvil doctor
+```
+
+`anvil auth login` asks for a FoundryAI personal access token and does not echo it. The token is stored in Windows Credential Manager as the generic credential `anvil:fai-token`. It is not printed and it is not written into the config folder.
+
+`anvil doctor` calls FAI `whoami` and `tools/list`. A working token reports credential `stack_pat`.
+
+`go install` above uses the default branch. To build this checkout:
+
+```powershell
+git clone https://github.com/eddy-moreno/anvil-cli.git
+cd anvil-cli
+go build -o anvil.exe .\cmd\anvil
+.\anvil.exe auth login
+.\anvil.exe doctor
+.\anvil.exe
+```
+
+PowerShell 5.1 has no `&&`. Run each line on its own.
+
+For one PowerShell session, without saving the token:
+
+```powershell
+$env:ANVIL_FAI_TOKEN = "paste-once"
+anvil doctor
+```
+
+Prefer `anvil auth login`. A process started from that window can see the environment variable. Remove a stored token with `anvil auth logout`, or delete `anvil:fai-token` in Credential Manager.
+
+## macOS and Linux
+
+```sh
+go install github.com/eddy-moreno/anvil-cli/cmd/anvil@latest
+anvil auth login
+anvil doctor
+```
+
+Or `go build -o anvil ./cmd/anvil`. The token goes in the macOS Keychain or the Linux Secret Service (same service `anvil`, account `fai-token`). If the Secret Service is not running, set `ANVIL_FAI_TOKEN` for the session. `$EDITOR` falls back to `vi`.
+
+## Config
+
+Settings live in the user config directory from `os.UserConfigDir`, in a folder named `anvil`:
+
+| OS | Path |
+| --- | --- |
+| Windows | `%AppData%\anvil\config.json` |
+| Linux | `$XDG_CONFIG_HOME/anvil` or `~/.config/anvil` |
+| macOS | `~/Library/Application Support/anvil` |
+
+`state.json` in that folder stores triage results and status overrides. It has no secrets. `ANVIL_CONFIG_DIR` overrides the directory. `ANVIL_FAI_URL` overrides the endpoint.
+
+```json
+{
+  "fai_base_url": "https://foundryai.groupondev.com/api/mcp/http",
+  "fai_protocol": "2025-03-26",
+  "atlassian_cloud_id": "d22269b5-12fa-4277-9276-734d96c6467d",
+  "ai_tool": "agent_ask",
+  "ai_prompt_arg": "prompt",
+  "jira": {
+    "jql": "assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC",
+    "status_names": {
+      "pending": "To Do",
+      "needs-revision": "Needs Revision",
+      "completed": "Done"
+    }
+  },
+  "tools": {
+    "gmail_list": "list_messages",
+    "gchat_search": "search_messages"
+  }
+}
+```
+
+Tool names are only in that mapping (and the defaults in `internal/fai/names.go`). When FAI renames a tool, change `tools` and leave the rest of anvil alone.
+
+## Commands
+
+```powershell
+anvil
+anvil list --source jira --status pending --priority P2 --category access
+anvil triage --dry-run
+anvil triage --yes
+anvil show jira:OPS-1
+anvil solve jira:OPS-1
+anvil solve gmail:18abc --dry-run
+anvil status asana:9001 completed
+anvil doctor
+```
+
+`anvil solve` opens the draft in the editor, then asks `Send this reply? [y/N]`. Enter means no. `anvil status` saves the local status, then asks before it touches the source. `--yes` is the explicit confirmation for a script.
+
+Statuses are only `pending`, `needs-revision`, and `completed`. A local override wins over the source. Jira maps Done, Closed, Resolved, and status category `done` to completed, and reopened, needs revision, or waiting-for-customer style names to needs-revision. Asana maps `changes_requested` to needs-revision and a completed task to completed. Gmail maps INBOX or UNREAD to pending. Google Chat has no status; the local value is the one anvil keeps.
+
+The list is ordered with pending first, then P1 through P4, then oldest first.
+
+## What was checked, and what is assumed
+
+This environment can reach FAI's documentation and `whoami` (credential `stack_pat`, web URL `https://foundryai.groupondev.com`). It cannot exercise Eddy's Jira, Asana, Gmail, or Chat tools from the VM, so `go test` uses a mock MCP server. Confirm the live names with `anvil doctor`.
+
+**Endpoint.** FoundryAI's "Connecting your AI tools" page gives the streamable HTTP URL `https://foundryai.groupondev.com/api/mcp/http`. That is the default. The older SSE URL is `https://foundryai.groupondev.com/api/mcp/sse`; anvil speaks streamable HTTP (JSON-RPC `initialize`, `notifications/initialized`, `tools/list`, `tools/call`), including JSON and `text/event-stream` responses and the `Mcp-Session-Id` header. Override it with `ANVIL_FAI_URL` or `fai_base_url`.
+
+**Auth.** `Authorization: Bearer` plus the personal access token. `whoami` returns `credential` as the string `stack_pat`.
+
+**Jira and Asana arguments.** These match the current Atlassian and Asana MCP tools of the same names, which is how they show up through FAI:
+
+- `searchJiraIssuesUsingJql`: `cloudId`, `jql`, `maxResults`, `fields`, `nextPageToken`, `responseContentFormat`
+- `getJiraIssue`: `cloudId`, `issueIdOrKey`, `fields`, `responseContentFormat`
+- `listJiraIssueComments`: `cloudId`, `issueIdOrKey`, `maxResults`, `orderBy`, `responseContentFormat`
+- `addOrEditJiraIssueComment`: `cloudId`, `issueIdOrKey`, `commentBody`
+- `transitionJiraIssue`: `cloudId`, `issueIdOrKey`, `targetStatus` as `{"name":"Done"}` (names are configurable)
+- `get_my_tasks`: `completed_since` (`now` means incomplete), `limit`, `offset`, `opt_fields`
+- `get_task`: `task_id`, `include_comments`, `comment_limit`, `opt_fields`
+- `get_task_stories`: `task_id`, `resource_subtype` `comment_added`
+- `update_tasks`: `tasks` as `[{"task":"<gid>","completed":true}]`
+- `add_comment`: `task_id`, `text`
+
+`editJiraIssue` and `search_tasks` are checked by doctor and are not required for the default flow. Asana has no ordinary "needs revision" state, so that status is stored locally and the task is left incomplete. The default Jira status names (`To Do`, `Needs Revision`, `Done`) have to match the workflow; change `jira.status_names` if they do not.
+
+**Gmail arguments are assumptions.** `tool_docs` on this session did not list them. anvil sends:
+
+- `list_messages`: `query` (default `in:inbox newer_than:30d`), `maxResults`
+- `get_message`: `messageId`, `format`
+- `gmail_send_message`: `to`, `subject`, `body`, `threadId`
+- `update_message_labels`: `messageId`, `addLabelIds` or `removeLabelIds` using the system ids `INBOX` and `UNREAD`
+
+`label_message` is listed by doctor and not called.
+
+**Google Chat arguments are assumptions.** `search_messages` (`query`, `pageSize`) lists messages. `send_message` sends `text`, `space`, and `thread`. `list_messages` is wired to Gmail because that is the name Eddy gave Gmail. `search_threads` is not called; it groups with the Gmail tools. If `anvil doctor` shows that `list_messages` is Chat, set `tools.gmail_list` (for example to `search_threads`) and `tools.gchat_list` to `list_messages`. Chat has no remote status.
+
+**AI.** `agent_ask` with `prompt`, `timeout_s`, and an empty slug (the default agent). If the call comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. Point `ai_tool` and `ai_prompt_arg` at another FAI tool if that name changes.
+
+## Development
+
+```powershell
+go test ./...
+go vet ./...
+go build -o anvil.exe .\cmd\anvil
+```
+
+On macOS or Linux, `make ci` runs vet, test, and build. GitHub Actions runs build, vet, and test on `ubuntu-latest` and `windows-latest`.

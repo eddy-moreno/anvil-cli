@@ -1,0 +1,355 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+	"unicode"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+func TestHomeSnapshot(t *testing.T) {
+	m := New(nil, false, Options{})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+	got := m.View()
+	for _, line := range strings.Split(strings.TrimRight(got, "\n"), "\n") {
+		if runeLen(line) > 80 {
+			t.Errorf("line is %d columns: %s", runeLen(line), line)
+		}
+	}
+	for _, line := range strings.Split(HomeArt(), "\n") {
+		if runeLen(line) != 30 {
+			t.Errorf("anvil line is %d runes, want 30: %s", runeLen(line), line)
+		}
+		if !strings.Contains(got, line) {
+			t.Errorf("home screen is missing an anvil line")
+		}
+		for _, r := range line {
+			if r < 0x2800 || r > 0x28FF {
+				t.Errorf("anvil line has non-braille %#U", r)
+			}
+		}
+	}
+	for _, line := range strings.Split(HomeScreen(), "\n") {
+		trim := strings.TrimSpace(line)
+		if trim == "" || strings.Contains(HomeArt(), trim) {
+			continue
+		}
+		for _, r := range line {
+			if r > unicode.MaxASCII {
+				t.Errorf("option line is not ASCII: %s", line)
+			}
+		}
+	}
+	path := filepath.Join("testdata", "home.golden")
+	if os.Getenv("UPDATE_GOLDEN") == "1" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Fatalf("home screen snapshot mismatch\n--- got ---\n%s", got)
+	}
+	readme, err := os.ReadFile(filepath.Join("..", "..", "README.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(HomeArt(), "\n") {
+		if !strings.Contains(string(readme), line) {
+			t.Fatalf("README is missing an anvil line: %s", line)
+		}
+	}
+}
+
+func TestHelpBarsFit(t *testing.T) {
+	m := New(nil, false, Options{})
+	m.width = 80
+	screens := []screen{scrHome, scrList, scrDetail, scrTriage, scrSolve, scrStatus, scrDoctor, scrAuth, scrHelp}
+	for _, s := range screens {
+		m.screen = s
+		m.filterOn = false
+		m.override = false
+		for step := 0; step <= 2; step++ {
+			m.statusStep = step
+			line := m.helpLine()
+			if runeLen(line) > 80 {
+				t.Errorf("help %d step %d is %d: %s", s, step, runeLen(line), line)
+			}
+			for _, r := range line {
+				if r > unicode.MaxASCII {
+					t.Errorf("help has non-ASCII %#U", r)
+				}
+			}
+		}
+	}
+}
+
+type fakeAPI struct {
+	items  []model.Item
+	sug    model.Suggestion
+	draft  string
+	sent   []string
+	status []statusCall
+	saved  []model.Suggestion
+	token  string
+	doctor string
+}
+
+type statusCall struct {
+	id     string
+	status model.Status
+	remote bool
+}
+
+func (f *fakeAPI) List(context.Context, model.Filter) ([]model.Item, []string, error) {
+	return f.items, nil, nil
+}
+func (f *fakeAPI) Get(_ context.Context, id string) (model.Item, error) {
+	for _, it := range f.items {
+		if it.ID == id {
+			return it, nil
+		}
+	}
+	return model.Item{}, errors.New("missing")
+}
+func (f *fakeAPI) Suggest(context.Context, model.Item) (model.Suggestion, error) {
+	return f.sug, nil
+}
+func (f *fakeAPI) SaveTriage(_ context.Context, _ string, sug model.Suggestion) error {
+	f.saved = append(f.saved, sug)
+	return nil
+}
+func (f *fakeAPI) Draft(context.Context, model.Item) (string, error) { return f.draft, nil }
+func (f *fakeAPI) Send(_ context.Context, it model.Item, body string) error {
+	f.sent = append(f.sent, it.ID+"\n"+body)
+	return nil
+}
+func (f *fakeAPI) SetStatus(_ context.Context, it model.Item, st model.Status, remote bool) error {
+	f.status = append(f.status, statusCall{it.ID, st, remote})
+	return nil
+}
+func (f *fakeAPI) Doctor(context.Context) (string, error) { return f.doctor, nil }
+func (f *fakeAPI) SaveToken(token string) error {
+	f.token = token
+	return nil
+}
+
+func press(t *testing.T, m *Model, keys ...string) *Model {
+	t.Helper()
+	for _, k := range keys {
+		var msg tea.Msg
+		switch k {
+		case "enter":
+			msg = tea.KeyMsg{Type: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyMsg{Type: tea.KeyEsc}
+		case "up":
+			msg = tea.KeyMsg{Type: tea.KeyUp}
+		case "down":
+			msg = tea.KeyMsg{Type: tea.KeyDown}
+		case "left":
+			msg = tea.KeyMsg{Type: tea.KeyLeft}
+		case "right":
+			msg = tea.KeyMsg{Type: tea.KeyRight}
+		case "backspace":
+			msg = tea.KeyMsg{Type: tea.KeyBackspace}
+		case "ctrl+c":
+			msg = tea.KeyMsg{Type: tea.KeyCtrlC}
+		default:
+			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		}
+		next, cmd := m.Update(msg)
+		m = next.(*Model)
+		for i := 0; cmd != nil && i < 20; i++ {
+			out := cmd()
+			if _, ok := out.(tea.QuitMsg); ok {
+				t.Fatalf("unexpected quit on %q", k)
+			}
+			next, cmd = m.Update(out)
+			m = next.(*Model)
+		}
+	}
+	return m
+}
+
+func sampleItems() []model.Item {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	return []model.Item{
+		{
+			ID: "jira:OPS-1", Source: "jira", NativeID: "OPS-1", Title: "VPN access",
+			Requester: "Ada Lovelace", CreatedAt: now.Add(-72 * time.Hour),
+			Status: model.StatusPending, Body: "Please enable VPN",
+			Thread: []model.Note{{Author: "Ada Lovelace", Body: "Any update?"}},
+		},
+		{
+			ID: "asana:9001", Source: "asana", NativeID: "9001", Title: "New laptop",
+			Requester: "Grace Hopper", CreatedAt: now.Add(-24 * time.Hour),
+			Priority: "P3", Category: "hardware", Status: model.StatusPending, Body: "14 inch",
+		},
+	}
+}
+
+func newSess(t *testing.T, f *fakeAPI) *Model {
+	t.Helper()
+	m := New(f, false, Options{Now: func() time.Time {
+		return time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	}})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 30})
+	return m
+}
+
+func TestSessionListDetailSolveAndStatus(t *testing.T) {
+	f := &fakeAPI{
+		items: sampleItems(),
+		sug:   model.Suggestion{Priority: "P2", Category: "access", Reason: "vpn"},
+		draft: "VPN is enabled.",
+	}
+	m := newSess(t, f)
+	m = press(t, m, "1")
+	if m.screen != scrList {
+		t.Fatalf("screen %d", m.screen)
+	}
+	view := m.View()
+	for _, want := range []string{"jira:OPS-1", "VPN access", "Ada L", "3d", "pending", "asana:9001"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("list missing %q\n%s", want, view)
+		}
+	}
+	m = press(t, m, "enter")
+	if m.screen != scrDetail || !strings.Contains(m.View(), "Any update?") {
+		t.Fatalf("detail\n%s", m.View())
+	}
+	m = press(t, m, "s", "n")
+	if len(f.sent) != 0 {
+		t.Fatalf("n sent %#v", f.sent)
+	}
+	if m.screen != scrDetail {
+		t.Fatalf("back to detail, screen %d", m.screen)
+	}
+	m = press(t, m, "s", "y")
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "VPN is enabled.") {
+		t.Fatalf("sent %#v", f.sent)
+	}
+
+	m = press(t, m, "u", "1", "n")
+	if len(f.status) != 0 {
+		t.Fatalf("cancelled status wrote %#v", f.status)
+	}
+	m = press(t, m, "u", "2", "y", "n")
+	if len(f.status) != 1 || f.status[0].remote || f.status[0].status != model.StatusNeedsRevision {
+		t.Fatalf("local status %#v", f.status)
+	}
+	m = press(t, m, "u", "3", "y", "y")
+	if len(f.status) != 2 || !f.status[1].remote || f.status[1].status != model.StatusCompleted {
+		t.Fatalf("remote status %#v", f.status)
+	}
+}
+
+func TestDryRunDoesNotSend(t *testing.T) {
+	f := &fakeAPI{items: sampleItems(), draft: "hi"}
+	m := New(f, true, Options{})
+	m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	if !strings.Contains(m.View(), "DRY-RUN") {
+		t.Fatal(m.View())
+	}
+	m = press(t, m, "1", "s", "y")
+	if len(f.sent) != 0 {
+		t.Fatal("dry-run sent")
+	}
+}
+
+func TestTriageAcceptAndFilter(t *testing.T) {
+	f := &fakeAPI{
+		items: sampleItems(),
+		sug:   model.Suggestion{Priority: "P2", Category: "access", Reason: "vpn"},
+	}
+	m := newSess(t, f)
+	m = press(t, m, "2", "a")
+	if len(f.saved) != 1 || f.saved[0].Priority != "P2" {
+		t.Fatalf("saved %#v", f.saved)
+	}
+	if m.screen != scrHome {
+		t.Fatalf("screen %d", m.screen)
+	}
+	m = press(t, m, "1", "/", "down", "esc")
+	view := m.View()
+	if strings.Contains(view, "asana:9001") {
+		t.Fatalf("filter kept asana\n%s", view)
+	}
+	if !strings.Contains(view, "jira:OPS-1") {
+		t.Fatalf("filter dropped jira\n%s", view)
+	}
+}
+
+func TestOverrideAndEdit(t *testing.T) {
+	f := &fakeAPI{
+		items: sampleItems()[:1],
+		sug:   model.Suggestion{Priority: "P4", Category: "other", Reason: "maybe"},
+		draft: "original",
+	}
+	m := newSess(t, f)
+	m.edit = func(path string) tea.Cmd {
+		return func() tea.Msg {
+			if err := os.WriteFile(path, []byte("Hello from Eddy\r\n"), 0o600); err != nil {
+				return editedMsg{path: path, err: err}
+			}
+			return editedMsg{path: path}
+		}
+	}
+	m = press(t, m, "1", "t", "o", "left", "enter")
+	if len(f.saved) != 1 || f.saved[0].Priority != "P3" || f.saved[0].Reason != "override" {
+		t.Fatalf("override %#v", f.saved)
+	}
+	m = press(t, m, "1", "s", "e", "y")
+	if len(f.sent) != 1 || !strings.Contains(f.sent[0], "Hello from Eddy") {
+		t.Fatalf("edited send %#v", f.sent)
+	}
+}
+
+func TestAuthHidesToken(t *testing.T) {
+	f := &fakeAPI{}
+	m := newSess(t, f)
+	const secret = "super-secret-token"
+	m = press(t, m, "a")
+	for _, r := range secret {
+		m = press(t, m, string(r))
+		if strings.Contains(m.View(), secret) {
+			t.Fatal("token is on screen")
+		}
+	}
+	if !strings.Contains(m.View(), strings.Repeat("*", len(secret))) {
+		t.Fatalf("stars missing\n%s", m.View())
+	}
+	m = press(t, m, "enter")
+	if f.token != secret {
+		t.Fatalf("stored %q", f.token)
+	}
+	if strings.Contains(m.View(), secret) {
+		t.Fatal("token leaked after save")
+	}
+}
+
+func TestQuit(t *testing.T) {
+	m := New(&fakeAPI{}, false, Options{})
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd == nil {
+		t.Fatal("expected quit")
+	}
+	if _, ok := cmd().(tea.QuitMsg); !ok {
+		t.Fatalf("%T", cmd())
+	}
+}

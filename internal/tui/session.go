@@ -1,0 +1,1126 @@
+package tui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/eddy-moreno/anvil-cli/internal/editor"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+	"github.com/eddy-moreno/anvil-cli/internal/sources"
+)
+
+type screen int
+
+const (
+	scrHome screen = iota
+	scrList
+	scrDetail
+	scrTriage
+	scrSolve
+	scrStatus
+	scrDoctor
+	scrAuth
+	scrHelp
+)
+
+type listMode int
+
+const (
+	modeBrowse listMode = iota
+	modeSolve
+	modeStatus
+)
+
+// Options configures a session. Zero values are fine.
+type Options struct {
+	Now  func() time.Time
+	Edit func(path string) tea.Cmd
+}
+
+// Model is the persistent anvil session.
+type Model struct {
+	api  API
+	dry  bool
+	now  func() time.Time
+	edit func(path string) tea.Cmd
+
+	width, height int
+	screen        screen
+	stack         []screen
+	mode          listMode
+	gen           int
+
+	items    []model.Item
+	cursor   int
+	top      int
+	warnings []string
+	filter   model.Filter
+	filterOn bool
+	field    int
+
+	detail       model.Item
+	detailScroll int
+
+	queue       []model.Item
+	qpos        int
+	suggestion  model.Suggestion
+	override    bool
+	overrideRow int
+	priIdx      int
+	catIdx      int
+
+	draft       string
+	draftScroll int
+
+	statusPick model.Status
+	statusStep int
+
+	doctor       string
+	doctorScroll int
+	helpText     string
+	helpScroll   int
+	helpFrom     screen
+
+	authBuf []rune
+
+	loading bool
+	loadMsg string
+	err     string
+	note    string
+}
+
+// New starts on the home screen.
+func New(api API, dry bool, opt Options) *Model {
+	now := opt.Now
+	if now == nil {
+		now = time.Now
+	}
+	edit := opt.Edit
+	if edit == nil {
+		edit = defaultEdit
+	}
+	return &Model{
+		api: api, dry: dry, now: now, edit: edit,
+		width: 80, height: 24, screen: scrHome,
+		helpText: helpText,
+	}
+}
+
+// Run opens the session on the alternate screen.
+func Run(api API, dry bool, opt Options) error {
+	p := tea.NewProgram(New(api, dry, opt), tea.WithAltScreen())
+	_, err := p.Run()
+	return err
+}
+
+func (m *Model) Init() tea.Cmd { return nil }
+
+func (m *Model) nowAt() time.Time {
+	if m.now != nil {
+		return m.now()
+	}
+	return time.Now()
+}
+
+func (m *Model) bump() int {
+	m.gen++
+	return m.gen
+}
+
+func (m *Model) push(s screen) {
+	if s == m.screen {
+		return
+	}
+	m.stack = append(m.stack, m.screen)
+	m.screen = s
+}
+
+func (m *Model) pop() {
+	m.loading = false
+	m.override = false
+	m.filterOn = false
+	m.bump()
+	if len(m.stack) == 0 {
+		m.screen = scrHome
+		return
+	}
+	m.screen = m.stack[len(m.stack)-1]
+	m.stack = m.stack[:len(m.stack)-1]
+}
+
+type listMsg struct {
+	gen      int
+	dest     screen
+	items    []model.Item
+	warnings []string
+	err      error
+}
+type detailMsg struct {
+	gen  int
+	item model.Item
+	err  error
+}
+type suggestMsg struct {
+	gen int
+	s   model.Suggestion
+	err error
+}
+type savedMsg struct {
+	gen int
+	id  string
+	sug model.Suggestion
+	err error
+}
+type draftMsg struct {
+	gen  int
+	item model.Item
+	text string
+	err  error
+}
+type sentMsg struct {
+	gen int
+	err error
+}
+type statusMsg struct {
+	gen    int
+	status model.Status
+	err    error
+}
+type doctorMsg struct {
+	gen  int
+	text string
+	err  error
+}
+type tokenMsg struct {
+	gen int
+	err error
+}
+type editedMsg struct {
+	path string
+	err  error
+}
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		if msg.Width > 0 {
+			m.width = msg.Width
+		}
+		if msg.Height > 0 {
+			m.height = msg.Height
+		}
+		return m, nil
+	case tea.KeyMsg:
+		return m.onKey(msg)
+	case listMsg:
+		return m.onList(msg)
+	case detailMsg:
+		return m.onDetail(msg)
+	case suggestMsg:
+		return m.onSuggest(msg)
+	case savedMsg:
+		return m.onSaved(msg)
+	case draftMsg:
+		return m.onDraft(msg)
+	case sentMsg:
+		return m.onSent(msg)
+	case statusMsg:
+		return m.onStatus(msg)
+	case doctorMsg:
+		return m.onDoctor(msg)
+	case tokenMsg:
+		return m.onToken(msg)
+	case editedMsg:
+		return m.onEdited(msg)
+	default:
+		return m, nil
+	}
+}
+
+func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.screen == scrAuth {
+		return m.authKey(msg)
+	}
+	if msg.Paste || (msg.Type == tea.KeyRunes && len(msg.Runes) > 1) {
+		return m, nil
+	}
+	switch msg.String() {
+	case "ctrl+c", "q":
+		return m, tea.Quit
+	case "?":
+		m.helpFrom = m.screen
+		m.screen = scrHelp
+		m.helpScroll = 0
+		return m, nil
+	}
+	if m.loading {
+		if msg.String() == "esc" {
+			m.pop()
+		}
+		return m, nil
+	}
+	switch m.screen {
+	case scrHome:
+		return m.homeKey(msg.String())
+	case scrList:
+		return m.listKey(msg.String())
+	case scrDetail:
+		return m.detailKey(msg.String())
+	case scrTriage:
+		return m.triageKey(msg.String())
+	case scrSolve:
+		return m.solveKey(msg.String())
+	case scrStatus:
+		return m.statusKey(msg.String())
+	case scrDoctor:
+		return m.scrollKey(msg.String(), &m.doctorScroll, m.doctor)
+	case scrHelp:
+		return m.scrollKey(msg.String(), &m.helpScroll, m.helpText)
+	default:
+		return m, nil
+	}
+}
+
+func (m *Model) homeKey(k string) (tea.Model, tea.Cmd) {
+	m.err, m.note = "", ""
+	switch k {
+	case "1":
+		m.mode = modeBrowse
+		return m.openList("Loading requests...")
+	case "2":
+		m.mode = modeBrowse
+		return m.openTriageQueue()
+	case "3":
+		m.mode = modeBrowse
+		m.note = "Enter opens a request."
+		return m.openList("Loading requests...")
+	case "4":
+		m.mode = modeSolve
+		m.note = "Enter drafts a reply."
+		return m.openList("Loading requests...")
+	case "5":
+		m.mode = modeStatus
+		m.note = "Enter changes status."
+		return m.openList("Loading requests...")
+	case "d":
+		return m.openDoctor()
+	case "a":
+		m.authBuf = nil
+		m.push(scrAuth)
+		return m, nil
+	case "esc":
+		return m, nil
+	default:
+		return m, nil
+	}
+}
+
+func (m *Model) openList(msg string) (tea.Model, tea.Cmd) {
+	m.push(scrList)
+	m.loading = true
+	m.loadMsg = msg
+	m.err = ""
+	return m, m.loadCmd(scrList)
+}
+
+func (m *Model) openTriageQueue() (tea.Model, tea.Cmd) {
+	m.push(scrTriage)
+	m.loading = true
+	m.loadMsg = "Loading requests..."
+	m.err = ""
+	return m, m.loadCmd(scrTriage)
+}
+
+func (m *Model) openDoctor() (tea.Model, tea.Cmd) {
+	m.push(scrDoctor)
+	m.loading = true
+	m.loadMsg = "Checking FoundryAI..."
+	m.doctor = ""
+	m.doctorScroll = 0
+	gen := m.bump()
+	return m, func() tea.Msg {
+		text, err := m.api.Doctor(context.Background())
+		return doctorMsg{gen: gen, text: text, err: err}
+	}
+}
+
+func (m *Model) loadCmd(dest screen) tea.Cmd {
+	gen := m.bump()
+	return func() tea.Msg {
+		items, warns, err := m.api.List(context.Background(), model.Filter{})
+		return listMsg{gen: gen, dest: dest, items: items, warnings: warns, err: err}
+	}
+}
+
+func (m *Model) onList(msg listMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		if msg.dest == scrTriage {
+			m.pop()
+		}
+		return m, nil
+	}
+	m.items = msg.items
+	m.warnings = msg.warnings
+	m.cursor, m.top = 0, 0
+	if len(msg.warnings) > 0 && m.note == "" {
+		m.note = strings.Join(msg.warnings, " | ")
+	}
+	if msg.dest == scrTriage {
+		m.queue = untriaged(msg.items)
+		m.qpos = 0
+		m.override = false
+		if len(m.queue) == 0 {
+			m.note = "Nothing needs triage."
+			m.pop()
+			return m, nil
+		}
+		m.screen = scrTriage
+		m.loading = true
+		m.loadMsg = "Asking FoundryAI..."
+		return m, m.suggestCmd(m.queue[0])
+	}
+	return m, nil
+}
+
+func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
+	if m.filterOn {
+		return m.filterKey(k)
+	}
+	switch k {
+	case "up", "k":
+		m.cursor--
+		m.pivot()
+	case "down", "j":
+		m.cursor++
+		m.pivot()
+	case "pgup":
+		m.cursor -= m.page()
+		m.pivot()
+	case "pgdown":
+		m.cursor += m.page()
+		m.pivot()
+	case "enter":
+		it, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		switch m.mode {
+		case modeSolve:
+			return m.openSolve(it)
+		case modeStatus:
+			return m.openStatus(it)
+		default:
+			return m.openDetail(it)
+		}
+	case "t":
+		it, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		return m.openTriage(it)
+	case "s":
+		it, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		return m.openSolve(it)
+	case "u":
+		it, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		return m.openStatus(it)
+	case "/":
+		m.filterOn = true
+	case "r":
+		m.loading = true
+		m.loadMsg = "Refreshing..."
+		return m, m.loadCmd(scrList)
+	case "esc":
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) filterKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "left":
+		m.field = (m.field + 3) % 4
+	case "right":
+		m.field = (m.field + 1) % 4
+	case "up":
+		m.cycleFilter(-1)
+	case "down":
+		m.cycleFilter(1)
+	case "enter", "esc":
+		m.filterOn = false
+		m.pivot()
+	}
+	return m, nil
+}
+
+func (m *Model) cycleFilter(dir int) {
+	switch m.field {
+	case 0:
+		m.filter.Source = cycle(sourceVals, m.filter.Source, dir)
+	case 1:
+		m.filter.Status = cycle(statusVals, m.filter.Status, dir)
+	case 2:
+		m.filter.Priority = cycle(priVals, m.filter.Priority, dir)
+	default:
+		m.filter.Category = cycle(catVals, m.filter.Category, dir)
+	}
+	m.cursor, m.top = 0, 0
+}
+
+func (m *Model) openDetail(it model.Item) (tea.Model, tea.Cmd) {
+	m.detail = it
+	m.detailScroll = 0
+	m.push(scrDetail)
+	m.loading = true
+	m.loadMsg = "Loading request..."
+	gen := m.bump()
+	id := it.ID
+	return m, func() tea.Msg {
+		got, err := m.api.Get(context.Background(), id)
+		return detailMsg{gen: gen, item: got, err: err}
+	}
+}
+
+func (m *Model) onDetail(msg detailMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		if m.detail.Title == "" {
+			m.err = msg.err.Error()
+		} else {
+			m.note = "Showing the list copy. " + msg.err.Error()
+		}
+		return m, nil
+	}
+	m.detail = msg.item
+	return m, nil
+}
+
+func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "up", "k":
+		m.detailScroll--
+		if m.detailScroll < 0 {
+			m.detailScroll = 0
+		}
+	case "down", "j":
+		m.detailScroll++
+	case "t":
+		return m.openTriage(m.detail)
+	case "s":
+		return m.openSolve(m.detail)
+	case "u":
+		return m.openStatus(m.detail)
+	case "esc":
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) openTriage(it model.Item) (tea.Model, tea.Cmd) {
+	m.queue = []model.Item{it}
+	m.qpos = 0
+	m.override = false
+	m.suggestion = model.Suggestion{}
+	m.push(scrTriage)
+	m.loading = true
+	m.loadMsg = "Asking FoundryAI..."
+	return m, m.suggestCmd(it)
+}
+
+func (m *Model) suggestCmd(it model.Item) tea.Cmd {
+	gen := m.bump()
+	return func() tea.Msg {
+		s, err := m.api.Suggest(context.Background(), it)
+		return suggestMsg{gen: gen, s: s, err: err}
+	}
+}
+
+func (m *Model) onSuggest(msg suggestMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	m.suggestion = msg.s
+	m.override = false
+	return m, nil
+}
+
+func (m *Model) triageKey(k string) (tea.Model, tea.Cmd) {
+	if m.qpos >= len(m.queue) {
+		if k == "esc" {
+			m.pop()
+		}
+		return m, nil
+	}
+	if m.override {
+		return m.overrideKey(k)
+	}
+	switch k {
+	case "a":
+		return m, m.saveCmd(m.suggestion)
+	case "o":
+		m.override = true
+		m.overrideRow = 0
+		m.priIdx = indexOf(model.Priorities, m.suggestion.Priority)
+		m.catIdx = indexOf(model.Categories, m.suggestion.Category)
+	case "n":
+		return m.afterDecision()
+	case "esc":
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) overrideKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "left":
+		m.nudgeOverride(-1)
+	case "right":
+		m.nudgeOverride(1)
+	case "up", "down":
+		m.overrideRow = 1 - m.overrideRow
+	case "enter":
+		s := model.Suggestion{
+			Priority: model.Priorities[m.priIdx],
+			Category: model.Categories[m.catIdx],
+			Reason:   "override",
+		}
+		m.override = false
+		return m, m.saveCmd(s)
+	case "esc":
+		m.override = false
+	}
+	return m, nil
+}
+
+func (m *Model) nudgeOverride(dir int) {
+	if m.overrideRow == 0 {
+		m.priIdx = wrap(m.priIdx+dir, len(model.Priorities))
+		return
+	}
+	m.catIdx = wrap(m.catIdx+dir, len(model.Categories))
+}
+
+func (m *Model) saveCmd(s model.Suggestion) tea.Cmd {
+	gen := m.bump()
+	id := m.queue[m.qpos].ID
+	sug := s
+	return func() tea.Msg {
+		err := m.api.SaveTriage(context.Background(), id, sug)
+		return savedMsg{gen: gen, id: id, sug: sug, err: err}
+	}
+}
+
+func (m *Model) onSaved(msg savedMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		if errors.Is(msg.err, model.ErrDryRun) {
+			m.note = "dry-run: suggestion was not saved"
+			return m.afterDecision()
+		}
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	for i := range m.items {
+		if m.items[i].ID == msg.id {
+			m.items[i].Priority = msg.sug.Priority
+			m.items[i].Category = msg.sug.Category
+		}
+	}
+	if m.detail.ID == msg.id {
+		m.detail.Priority = msg.sug.Priority
+		m.detail.Category = msg.sug.Category
+	}
+	m.note = "Saved."
+	return m.afterDecision()
+}
+
+func (m *Model) afterDecision() (tea.Model, tea.Cmd) {
+	m.qpos++
+	m.override = false
+	m.err = ""
+	if m.qpos >= len(m.queue) {
+		if m.note == "" {
+			m.note = "Triage caught up."
+		}
+		m.pop()
+		return m, nil
+	}
+	m.loading = true
+	m.loadMsg = "Asking FoundryAI..."
+	m.suggestion = model.Suggestion{}
+	return m, m.suggestCmd(m.queue[m.qpos])
+}
+
+func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
+	m.detail = it
+	m.draft = ""
+	m.draftScroll = 0
+	m.push(scrSolve)
+	m.loading = true
+	m.loadMsg = "Drafting a reply..."
+	gen := m.bump()
+	return m, func() tea.Msg {
+		full := it
+		if got, err := m.api.Get(context.Background(), it.ID); err == nil {
+			full = got
+		}
+		text, err := m.api.Draft(context.Background(), full)
+		return draftMsg{gen: gen, item: full, text: text, err: err}
+	}
+}
+
+func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	m.detail = msg.item
+	m.draft = msg.text
+	return m, nil
+}
+
+func (m *Model) solveKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "up", "k":
+		if m.draftScroll > 0 {
+			m.draftScroll--
+		}
+	case "down", "j":
+		m.draftScroll++
+	case "e":
+		path, err := editor.WriteDraft(m.draft)
+		if err != nil {
+			m.err = err.Error()
+			return m, nil
+		}
+		return m, m.edit(path)
+	case "y":
+		if strings.TrimSpace(m.draft) == "" {
+			m.err = "reply is empty"
+			return m, nil
+		}
+		if m.dry {
+			m.note = "dry-run: reply was not sent"
+			m.pop()
+			return m, nil
+		}
+		m.loading = true
+		m.loadMsg = "Sending..."
+		gen := m.bump()
+		it, body := m.detail, m.draft
+		return m, func() tea.Msg {
+			err := m.api.Send(context.Background(), it, body)
+			return sentMsg{gen: gen, err: err}
+		}
+	case "n", "esc":
+		m.note = "Not sent."
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) onSent(msg sentMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		if errors.Is(msg.err, model.ErrDryRun) {
+			m.note = "dry-run: reply was not sent"
+			m.pop()
+			return m, nil
+		}
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	m.note = "Reply sent."
+	m.pop()
+	return m, nil
+}
+
+func (m *Model) onEdited(msg editedMsg) (tea.Model, tea.Cmd) {
+	if msg.path != "" {
+		if msg.err == nil {
+			if body, err := editor.ReadDraft(msg.path); err == nil {
+				m.draft = body
+			} else {
+				m.err = err.Error()
+			}
+		} else {
+			m.err = msg.err.Error()
+		}
+		_ = os.Remove(msg.path)
+	}
+	return m, nil
+}
+
+func (m *Model) openStatus(it model.Item) (tea.Model, tea.Cmd) {
+	m.detail = it
+	m.statusPick = ""
+	m.statusStep = 0
+	m.push(scrStatus)
+	return m, nil
+}
+
+func (m *Model) statusKey(k string) (tea.Model, tea.Cmd) {
+	switch m.statusStep {
+	case 0:
+		switch k {
+		case "1":
+			m.statusPick = model.StatusPending
+			m.statusStep = 1
+		case "2":
+			m.statusPick = model.StatusNeedsRevision
+			m.statusStep = 1
+		case "3":
+			m.statusPick = model.StatusCompleted
+			m.statusStep = 1
+		case "esc":
+			m.pop()
+		}
+	case 1:
+		switch k {
+		case "y":
+			m.statusStep = 2
+		case "n", "esc":
+			m.note = "Status unchanged."
+			m.pop()
+		}
+	case 2:
+		switch k {
+		case "y", "n":
+			return m.applyStatus(k == "y")
+		case "esc":
+			m.note = "Status unchanged."
+			m.pop()
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) applyStatus(remote bool) (tea.Model, tea.Cmd) {
+	if m.dry {
+		m.note = "dry-run: status was not changed"
+		m.pop()
+		return m, nil
+	}
+	m.loading = true
+	m.loadMsg = "Saving status..."
+	gen := m.bump()
+	it, st := m.detail, m.statusPick
+	return m, func() tea.Msg {
+		err := m.api.SetStatus(context.Background(), it, st, remote)
+		return statusMsg{gen: gen, status: st, err: err}
+	}
+}
+
+func (m *Model) onStatus(msg statusMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if errors.Is(msg.err, model.ErrDryRun) {
+		m.note = "dry-run: status was not changed"
+		m.pop()
+		return m, nil
+	}
+	if msg.err != nil && !errors.Is(msg.err, sources.ErrRemoteUnsupported) {
+		// Local state is already saved when the source update fails.
+		m.applyLocalStatus(msg.status)
+		m.err = msg.err.Error()
+		m.pop()
+		return m, nil
+	}
+	m.applyLocalStatus(msg.status)
+	if errors.Is(msg.err, sources.ErrRemoteUnsupported) {
+		m.note = "Status saved locally. This source has no remote status."
+	} else {
+		m.note = "Status saved."
+	}
+	m.pop()
+	return m, nil
+}
+
+func (m *Model) applyLocalStatus(st model.Status) {
+	m.detail.Status = st
+	for i := range m.items {
+		if m.items[i].ID == m.detail.ID {
+			m.items[i].Status = st
+		}
+	}
+}
+
+func (m *Model) onDoctor(msg doctorMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	m.doctor = msg.text
+	if msg.err != nil {
+		m.err = msg.err.Error()
+	}
+	return m, nil
+}
+
+func (m *Model) scrollKey(k string, scroll *int, body string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "up", "k":
+		if *scroll > 0 {
+			*scroll--
+		}
+	case "down", "j":
+		*scroll++
+		max := len(strings.Split(body, "\n")) - m.page()
+		if max < 0 {
+			max = 0
+		}
+		if *scroll > max {
+			*scroll = max
+		}
+	case "esc":
+		if m.screen == scrHelp {
+			m.screen = m.helpFrom
+			return m, nil
+		}
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) authKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		tok := strings.TrimSpace(string(m.authBuf))
+		m.authBuf = nil
+		if tok == "" {
+			m.err = "token is empty"
+			return m, nil
+		}
+		m.loading = true
+		m.loadMsg = "Saving token..."
+		gen := m.bump()
+		return m, func() tea.Msg {
+			return tokenMsg{gen: gen, err: m.api.SaveToken(tok)}
+		}
+	case "esc":
+		m.authBuf = nil
+		m.pop()
+		return m, nil
+	case "ctrl+c":
+		m.authBuf = nil
+		return m, tea.Quit
+	case "backspace", "ctrl+h":
+		if len(m.authBuf) > 0 {
+			m.authBuf = m.authBuf[:len(m.authBuf)-1]
+		}
+		return m, nil
+	default:
+		if msg.Type == tea.KeyRunes {
+			m.authBuf = append(m.authBuf, msg.Runes...)
+		}
+		return m, nil
+	}
+}
+
+func (m *Model) onToken(msg tokenMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	m.authBuf = nil
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	m.note = "Token stored in the OS credential store."
+	m.pop()
+	return m, nil
+}
+
+func (m *Model) visible() []model.Item {
+	var out []model.Item
+	for _, it := range m.items {
+		if m.filter.Match(it) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (m *Model) selected() (model.Item, bool) {
+	vis := m.visible()
+	if m.cursor < 0 || m.cursor >= len(vis) {
+		return model.Item{}, false
+	}
+	return vis[m.cursor], true
+}
+
+func (m *Model) pivot() {
+	vis := m.visible()
+	if len(vis) == 0 {
+		m.cursor, m.top = 0, 0
+		return
+	}
+	if m.cursor >= len(vis) {
+		m.cursor = len(vis) - 1
+	}
+	if m.cursor < 0 {
+		m.cursor = 0
+	}
+	if m.cursor < m.top {
+		m.top = m.cursor
+	}
+	if m.cursor >= m.top+m.page() {
+		m.top = m.cursor - m.page() + 1
+	}
+}
+
+func (m *Model) page() int {
+	h := m.height
+	if h <= 0 {
+		h = 24
+	}
+	p := h - 8
+	if p < 3 {
+		p = 3
+	}
+	return p
+}
+
+func untriaged(items []model.Item) []model.Item {
+	var out []model.Item
+	for _, it := range items {
+		if model.Untriaged(it) {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func cycle(vals []string, cur string, dir int) string {
+	i := 0
+	for n, v := range vals {
+		if v == cur {
+			i = n
+			break
+		}
+	}
+	return vals[wrap(i+dir, len(vals))]
+}
+
+func wrap(i, n int) int {
+	if n == 0 {
+		return 0
+	}
+	i %= n
+	if i < 0 {
+		i += n
+	}
+	return i
+}
+
+func indexOf(ss []string, v string) int {
+	for i, s := range ss {
+		if strings.EqualFold(s, v) {
+			return i
+		}
+	}
+	return 0
+}
+
+var (
+	sourceVals = []string{"", "jira", "asana", "gmail", "gchat"}
+	statusVals = []string{"", "pending", "needs-revision", "completed"}
+	priVals    = []string{"", "P1", "P2", "P3", "P4", "unset"}
+	catVals    = append([]string{""}, model.Categories...)
+)
+
+func defaultEdit(path string) tea.Cmd {
+	cmd, err := editor.Command(path)
+	if err != nil {
+		return func() tea.Msg { return editedMsg{path: path, err: err} }
+	}
+	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+		return editedMsg{path: path, err: err}
+	})
+}
+
+func show(v string) string {
+	if v == "" {
+		return "all"
+	}
+	return v
+}
+
+func clipRunes(s string, n int) string {
+	r := []rune(s)
+	if n <= 0 || len(r) <= n {
+		return s
+	}
+	if n <= 3 {
+		return string(r[:n])
+	}
+	return string(r[:n-3]) + "..."
+}
+
+func runeLen(s string) int { return len([]rune(s)) }
+
+// row renders one list line inside width columns.
+func row(sel bool, it model.Item, now time.Time, width int) string {
+	mark := " "
+	if sel {
+		mark = ">"
+	}
+	pri := it.Priority
+	if pri == "" {
+		pri = "-"
+	}
+	cat := it.Category
+	if cat == "" {
+		cat = "-"
+	}
+	line := fmt.Sprintf("%s %-14s %-5s %-14s %-8s %3s %-2s %-8s %s",
+		mark,
+		clipRunes(it.ID, 14),
+		clipRunes(it.Source, 5),
+		clipRunes(it.Title, 14),
+		clipRunes(it.Requester, 8),
+		model.Age(it.CreatedAt, now),
+		pri,
+		clipRunes(cat, 8),
+		it.Status,
+	)
+	return clipRunes(line, width)
+}

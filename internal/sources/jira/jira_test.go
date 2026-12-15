@@ -1,0 +1,111 @@
+package jira
+
+import (
+	"context"
+	"testing"
+
+	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+func TestMapStatus(t *testing.T) {
+	if MapStatus("Waiting for support", "indeterminate") != model.StatusPending {
+		t.Fatal("pending")
+	}
+	if MapStatus("Reopened", "") != model.StatusNeedsRevision {
+		t.Fatal("revision")
+	}
+	if MapStatus("In Progress", "done") != model.StatusCompleted {
+		t.Fatal("category done")
+	}
+	if MapStatus("Done", "") != model.StatusCompleted {
+		t.Fatal("done")
+	}
+}
+
+func TestListGetReplyTransition(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	mock.Tools = []fai.Tool{{Name: "searchJiraIssuesUsingJql"}, {Name: "getJiraIssue"}, {Name: "listJiraIssueComments"}, {Name: "addOrEditJiraIssueComment"}, {Name: "transitionJiraIssue"}}
+	issue := map[string]any{
+		"key": "OPS-1",
+		"fields": map[string]any{
+			"summary":     "VPN access for a new hire",
+			"description": "Please enable VPN for Ada.",
+			"status":      map[string]any{"name": "Waiting for support", "statusCategory": map[string]any{"key": "indeterminate"}},
+			"reporter":    map[string]any{"displayName": "Ada Lovelace", "emailAddress": "ada@groupon.com"},
+			"created":     "2026-12-01T15:04:05.000+0000",
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "searchJiraIssuesUsingJql":
+			if args["cloudId"] != config.DefaultCloudID || args["jql"] == "" {
+				t.Errorf("search args %#v", args)
+			}
+			return map[string]any{"issues": []any{issue}, "isLast": true}, nil
+		case "getJiraIssue":
+			return issue, nil
+		case "listJiraIssueComments":
+			return map[string]any{"comments": []any{
+				map[string]any{
+					"author":  map[string]any{"displayName": "Ada Lovelace"},
+					"body":    "Any update?",
+					"created": "2026-12-02T10:00:00.000+0000",
+				},
+			}}, nil
+		case "addOrEditJiraIssueComment", "transitionJiraIssue":
+			return map[string]any{"ok": true}, nil
+		default:
+			t.Errorf("unexpected %s", name)
+			return nil, nil
+		}
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "jira:OPS-1" || items[0].Requester != "Ada Lovelace" || items[0].Status != model.StatusPending {
+		t.Fatalf("%+v", items)
+	}
+	got, err := src.Get(context.Background(), "OPS-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Thread) != 1 || got.Thread[0].Body != "Any update?" {
+		t.Fatalf("%+v", got.Thread)
+	}
+	if err := src.Reply(context.Background(), got, "VPN is enabled."); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetStatus(context.Background(), got, model.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	var sawComment, sawTransition bool
+	for _, call := range calls(mock) {
+		if call.Name == "addOrEditJiraIssueComment" && call.Args["commentBody"] == "VPN is enabled." {
+			sawComment = true
+		}
+		if call.Name == "transitionJiraIssue" {
+			ts, _ := call.Args["targetStatus"].(map[string]any)
+			if ts["name"] == "Done" {
+				sawTransition = true
+			}
+		}
+	}
+	if !sawComment || !sawTransition {
+		t.Fatalf("comment %v transition %v", sawComment, sawTransition)
+	}
+}
+
+func calls(m *fai.Mock) []fai.Call {
+	// Calls is guarded; tests run on one goroutine after requests finish.
+	return append([]fai.Call(nil), m.Calls...)
+}

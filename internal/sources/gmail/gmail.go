@@ -1,0 +1,295 @@
+// Package gmail adapts FoundryAI's Gmail tools.
+//
+// The tool names default to the ones Eddy listed (list_messages, get_message,
+// gmail_send_message, update_message_labels). label_message is recognized by
+// doctor and is not called: its argument shape was not available here.
+// Argument names below are assumptions, documented in the README, and can be
+// retargeted by changing tool names in config when tools/list says so.
+package gmail
+
+import (
+	"context"
+	"encoding/base64"
+	"strings"
+
+	"github.com/eddy-moreno/anvil-cli/internal/coerce"
+	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+// Source reads and sends Gmail through FoundryAI.
+type Source struct {
+	Client *fai.Client
+	Names  fai.Names
+	Cfg    config.Gmail
+}
+
+// New builds a Gmail source.
+func New(c *fai.Client, names fai.Names, cfg config.Gmail) *Source {
+	return &Source{Client: c, Names: names, Cfg: cfg}
+}
+
+func (s *Source) Name() string { return "gmail" }
+
+// MapLabels maps Gmail label ids onto anvil's states.
+func MapLabels(labels []string) model.Status {
+	set := map[string]bool{}
+	for _, l := range labels {
+		set[strings.ToUpper(l)] = true
+	}
+	if set["NEEDS-REVISION"] || set["NEEDS_REVISION"] {
+		return model.StatusNeedsRevision
+	}
+	if set["INBOX"] || set["UNREAD"] {
+		return model.StatusPending
+	}
+	if len(labels) == 0 {
+		return model.StatusPending
+	}
+	return model.StatusCompleted
+}
+
+func (s *Source) List(ctx context.Context) ([]model.Item, error) {
+	max := config.Limit(s.Cfg.MaxResults, 20, 50)
+	raw, err := s.Client.Call(ctx, s.Names.GmailList, map[string]any{
+		"query":      s.Cfg.Query,
+		"maxResults": max,
+	})
+	if err != nil {
+		return nil, err
+	}
+	msgs, _, err := coerce.Items(raw, "messages", "emails", "threads")
+	if err != nil {
+		return nil, err
+	}
+	var out []model.Item
+	for _, e := range msgs {
+		m := coerce.Map(e)
+		if m == nil {
+			continue
+		}
+		if len(out) >= max {
+			break
+		}
+		if coerce.String(header(m, "Subject")) == "" && coerce.String(m["snippet"]) == "" && coerce.String(m["subject"]) == "" {
+			id := messageID(m)
+			if id == "" {
+				continue
+			}
+			full, err := s.Get(ctx, id)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, full)
+			continue
+		}
+		out = append(out, messageItem(m))
+	}
+	return out, nil
+}
+
+func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
+	raw, err := s.Client.Call(ctx, s.Names.GmailGet, map[string]any{
+		"messageId": nativeID,
+		"format":    "full",
+	})
+	if err != nil {
+		return model.Item{}, err
+	}
+	if msgs, _, err := coerce.Items(raw, "messages"); err == nil && len(msgs) > 0 {
+		var thread []model.Note
+		var last model.Item
+		for _, e := range msgs {
+			m := coerce.Map(e)
+			if m == nil {
+				continue
+			}
+			last = messageItem(m)
+			thread = append(thread, noteFrom(m))
+		}
+		last.Thread = thread
+		return last, nil
+	}
+	m, err := coerce.Object(raw)
+	if err != nil {
+		return model.Item{}, err
+	}
+	if inner := coerce.Map(m["message"]); inner != nil {
+		m = inner
+	}
+	it := messageItem(m)
+	it.Thread = []model.Note{noteFrom(m)}
+	return it, nil
+}
+
+func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
+	if strings.TrimSpace(item.ReplyTo) == "" {
+		return errNoRecipient
+	}
+	subject := item.Subject
+	if subject == "" {
+		subject = item.Title
+	}
+	if !strings.HasPrefix(strings.ToLower(subject), "re:") {
+		subject = "Re: " + subject
+	}
+	args := map[string]any{
+		"to":      item.ReplyTo,
+		"subject": subject,
+		"body":    body,
+	}
+	if item.ThreadRef != "" {
+		args["threadId"] = item.ThreadRef
+	}
+	_, err := s.Client.Call(ctx, s.Names.GmailSend, args)
+	return err
+}
+
+// SetStatus archives on completed (remove INBOX and UNREAD) and puts every
+// other state back in the inbox. needs-revision stays in the inbox; the
+// precise state is the local overlay. Label ids are the Gmail system ids.
+func (s *Source) SetStatus(ctx context.Context, item model.Item, status model.Status) error {
+	args := map[string]any{"messageId": item.NativeID}
+	if status == model.StatusCompleted {
+		args["removeLabelIds"] = []string{"INBOX", "UNREAD"}
+	} else {
+		args["addLabelIds"] = []string{"INBOX"}
+	}
+	_, err := s.Client.Call(ctx, s.Names.GmailLabels, args)
+	return err
+}
+
+type noRecipientError struct{}
+
+func (noRecipientError) Error() string { return "gmail message has no reply address" }
+
+var errNoRecipient = noRecipientError{}
+
+func messageItem(m map[string]any) model.Item {
+	id := messageID(m)
+	thread := coerce.String(m["threadId"])
+	if thread == "" {
+		thread = coerce.String(m["thread_id"])
+	}
+	subject := coerce.String(m["subject"])
+	if subject == "" {
+		subject = header(m, "Subject")
+	}
+	from := coerce.String(m["from"])
+	if from == "" {
+		from = header(m, "From")
+	}
+	labels := coerce.Strings(m["labelIds"])
+	if len(labels) == 0 {
+		labels = coerce.Strings(m["labels"])
+	}
+	body := bodyText(m)
+	if body == "" {
+		body = coerce.String(m["snippet"])
+	}
+	when := coerce.Time(m["internalDate"])
+	if when.IsZero() {
+		when = coerce.Time(m["date"])
+	}
+	if when.IsZero() {
+		when = coerce.Time(header(m, "Date"))
+	}
+	who := coerce.DisplayName(from)
+	if who == "" {
+		who = "unknown"
+	}
+	return model.Item{
+		ID:           model.ID("gmail", id),
+		Source:       "gmail",
+		NativeID:     id,
+		Title:        subject,
+		Requester:    who,
+		CreatedAt:    when,
+		Status:       MapLabels(labels),
+		NativeStatus: strings.Join(labels, ","),
+		Body:         body,
+		ReplyTo:      coerce.Email(from),
+		ThreadRef:    thread,
+		Subject:      subject,
+	}
+}
+
+func messageID(m map[string]any) string {
+	for _, k := range []string{"id", "messageId", "message_id"} {
+		if s := coerce.String(m[k]); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+func header(m map[string]any, name string) string {
+	payload := coerce.Map(m["payload"])
+	headers, _ := payload["headers"].([]any)
+	if headers == nil {
+		headers, _ = m["headers"].([]any)
+	}
+	for _, h := range headers {
+		hm := coerce.Map(h)
+		if strings.EqualFold(coerce.String(hm["name"]), name) {
+			return coerce.String(hm["value"])
+		}
+	}
+	return ""
+}
+
+func bodyText(m map[string]any) string {
+	if _, isObj := m["body"].(map[string]any); !isObj {
+		if s := coerce.String(m["body"]); s != "" {
+			return s
+		}
+	}
+	payload := coerce.Map(m["payload"])
+	if payload == nil {
+		payload = m
+	}
+	if plain := partText(payload, "text/plain"); plain != "" {
+		return plain
+	}
+	if any := partText(payload, ""); any != "" {
+		return any
+	}
+	return decode64(coerce.String(coerce.Map(payload["body"])["data"]))
+}
+
+func partText(m map[string]any, mime string) string {
+	if mime == "" || strings.EqualFold(coerce.String(m["mimeType"]), mime) {
+		if data := coerce.String(coerce.Map(m["body"])["data"]); data != "" {
+			if text := decode64(data); text != "" {
+				return text
+			}
+		}
+	}
+	parts, _ := m["parts"].([]any)
+	for _, p := range parts {
+		if text := partText(coerce.Map(p), mime); text != "" {
+			return text
+		}
+	}
+	return ""
+}
+
+func decode64(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return ""
+	}
+	for _, enc := range []*base64.Encoding{base64.RawURLEncoding, base64.URLEncoding, base64.StdEncoding} {
+		b, err := enc.DecodeString(s)
+		if err == nil {
+			return string(b)
+		}
+	}
+	return ""
+}
+
+func noteFrom(m map[string]any) model.Note {
+	it := messageItem(m)
+	return model.Note{Author: it.Requester, At: it.CreatedAt, Body: it.Body}
+}
