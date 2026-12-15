@@ -105,6 +105,41 @@ func TestListGetReplyTransition(t *testing.T) {
 	}
 }
 
+func TestGetKeepsIssueWhenCommentsFail(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	issue := map[string]any{
+		"key": "OPS-2",
+		"fields": map[string]any{
+			"summary": "Laptop",
+			"status":  map[string]any{"name": "To Do"},
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "getJiraIssue":
+			return issue, nil
+		case "listJiraIssueComments":
+			return nil, context.DeadlineExceeded
+		default:
+			return nil, nil
+		}
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	got, err := src.Get(context.Background(), "OPS-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Laptop" || len(got.Thread) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}
+
 func calls(m *fai.Mock) []fai.Call {
 	// Calls is guarded; tests run on one goroutine after requests finish.
 	return append([]fai.Call(nil), m.Calls...)

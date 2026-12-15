@@ -59,9 +59,13 @@ type Item struct {
 	URL          string
 	Thread       []Note
 	ReplyTo      string
+	CC           []string
+	MessageIDs   []string
 	ThreadRef    string
 	Subject      string
 	Space        string
+	// SourceStatus is the status the source reported, before a local override.
+	SourceStatus Status
 }
 
 // Note is one message in a request's thread.

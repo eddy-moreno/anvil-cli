@@ -53,11 +53,12 @@ func TestListFetchSendArchive(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := New(client, fai.DefaultNames(), config.Default().Gmail)
+	src.Me = "emoreno@groupon.com"
 	items, err := src.List(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].Title != "VPN token" || items[0].ReplyTo != "ada@groupon.com" || items[0].Status != model.StatusPending {
+	if len(items) != 1 || items[0].ID != "gmail:t1" || items[0].Title != "VPN token" || items[0].ReplyTo != "ada@groupon.com" || items[0].Status != model.StatusPending {
 		t.Fatalf("%+v", items[0])
 	}
 	if err := src.Reply(context.Background(), items[0], "Reset sent."); err != nil {
@@ -74,11 +75,79 @@ func TestListFetchSendArchive(t *testing.T) {
 				sent = true
 			}
 		}
-		if call.Name == "update_message_labels" {
+		if call.Name == "update_message_labels" && call.Args["messageId"] == "m1" {
 			archived = true
 		}
 	}
 	if !sent || !archived {
 		t.Fatalf("sent %v archived %v", sent, archived)
+	}
+}
+
+func TestReplySkipsSelfKeepsCCAndLabelsEveryMessage(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "whoami":
+			return map[string]any{"email": "emoreno@groupon.com"}, nil
+		case "search_threads":
+			return map[string]any{"threads": []any{map[string]any{
+				"id": "t9",
+				"messages": []any{
+					map[string]any{
+						"id": "m1", "threadId": "t9", "subject": "Badge",
+						"sender":  map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
+						"cc":      []any{map[string]any{"email": "bob@groupon.com"}, map[string]any{"email": "emoreno@groupon.com"}},
+						"snippet": "I need a badge",
+					},
+					map[string]any{
+						"id": "m2", "threadId": "t9",
+						"sender":  map[string]any{"email": "emoreno@groupon.com"},
+						"snippet": "Looking now",
+					},
+				},
+			}}}, nil
+		default:
+			return map[string]any{"ok": true}, nil
+		}
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.Default().Gmail)
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "gmail:t9" || items[0].ReplyTo != "ada@groupon.com" {
+		t.Fatalf("%+v", items[0])
+	}
+	if len(items[0].CC) != 1 || items[0].CC[0] != "bob@groupon.com" {
+		t.Fatalf("cc %#v", items[0].CC)
+	}
+	if err := src.Reply(context.Background(), items[0], "Badge is ready."); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetStatus(context.Background(), items[0], model.StatusCompleted); err != nil {
+		t.Fatal(err)
+	}
+	labeled := map[string]bool{}
+	var ccOK bool
+	for _, call := range mock.Calls {
+		if call.Name == "gmail_send_message" {
+			cc, _ := call.Args["cc"].([]any)
+			ccOK = len(cc) == 1 && cc[0] == "bob@groupon.com" && call.Args["replyThreadId"] == "t9"
+		}
+		if call.Name == "update_message_labels" {
+			if id, _ := call.Args["messageId"].(string); id != "" {
+				labeled[id] = true
+			}
+		}
+	}
+	if !ccOK || !labeled["m1"] || !labeled["m2"] {
+		t.Fatalf("cc %v labeled %#v", ccOK, labeled)
 	}
 }

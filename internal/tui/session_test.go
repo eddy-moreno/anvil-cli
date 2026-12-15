@@ -114,6 +114,8 @@ type fakeAPI struct {
 	draft    string
 	draftErr error
 	sent     []string
+	hold     func()
+	bareGet  bool
 	status   []statusCall
 	saved    []model.Suggestion
 	token    string
@@ -130,6 +132,9 @@ func (f *fakeAPI) List(context.Context, model.Filter) ([]model.Item, []string, e
 	return f.items, nil, nil
 }
 func (f *fakeAPI) Get(_ context.Context, id string) (model.Item, error) {
+	if f.bareGet {
+		return model.Item{ID: id, Source: "jira", Title: "reloaded"}, nil
+	}
 	for _, it := range f.items {
 		if it.ID == id {
 			return it, nil
@@ -154,6 +159,9 @@ func (f *fakeAPI) Draft(context.Context, model.Item) (string, error) {
 	return f.draft, nil
 }
 func (f *fakeAPI) Send(_ context.Context, it model.Item, body string) error {
+	if f.hold != nil {
+		f.hold()
+	}
 	f.sent = append(f.sent, it.ID+"\n"+body)
 	return nil
 }
@@ -396,6 +404,58 @@ func TestAgentChatDownStillEdits(t *testing.T) {
 	m = press(t, m, "esc", "t")
 	if !strings.Contains(m.View(), "priority") {
 		t.Fatalf("manual triage missing\n%s", m.View())
+	}
+}
+
+func TestSolveKeepsListCopy(t *testing.T) {
+	f := &fakeAPI{items: sampleItems(), draft: "VPN is enabled.", bareGet: true}
+	m := newSess(t, f)
+	m = press(t, m, "1", "s")
+	if len(m.detail.Thread) == 0 || m.detail.Thread[0].Body != "Any update?" {
+		t.Fatalf("list copy dropped: %+v", m.detail)
+	}
+}
+
+func TestSendIgnoresQuitUntilItFinishes(t *testing.T) {
+	started := make(chan struct{})
+	release := make(chan struct{})
+	f := &fakeAPI{
+		items: sampleItems(),
+		draft: "VPN is enabled.",
+		hold: func() {
+			close(started)
+			<-release
+		},
+	}
+	m := newSess(t, f)
+	m = press(t, m, "1", "s")
+	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	m = next.(*Model)
+	if cmd == nil {
+		t.Fatal("expected a send")
+	}
+	var msg tea.Msg
+	ready := make(chan struct{})
+	go func() {
+		msg = cmd()
+		close(ready)
+	}()
+	<-started
+	kept, quit := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if quit != nil {
+		t.Fatal("q quit while sending")
+	}
+	keptM := kept.(*Model)
+	esc, escCmd := keptM.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if escCmd != nil || !strings.Contains(esc.(*Model).View(), "Sending") {
+		t.Fatalf("esc hid the send\n%s", esc.(*Model).View())
+	}
+	close(release)
+	<-ready
+	final, _ := esc.(*Model).Update(msg)
+	view := final.(*Model).View()
+	if !strings.Contains(view, "Reply sent") || len(f.sent) != 1 {
+		t.Fatalf("sent %#v\n%s", f.sent, view)
 	}
 }
 

@@ -20,10 +20,12 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/config"
 	"github.com/eddy-moreno/anvil-cli/internal/cursor"
 	"github.com/eddy-moreno/anvil-cli/internal/editor"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/secrets"
 	"github.com/eddy-moreno/anvil-cli/internal/sources"
 	"github.com/eddy-moreno/anvil-cli/internal/store"
+	"github.com/eddy-moreno/anvil-cli/internal/triage"
 	"github.com/eddy-moreno/anvil-cli/internal/tui"
 )
 
@@ -115,6 +117,9 @@ func (o Options) build(dir string, dry, yes bool) (*app.App, error) {
 	st, err := store.Open(dir)
 	if err != nil {
 		return nil, err
+	}
+	if cfg.URLWarning != "" {
+		fmt.Fprintln(o.Err, cfg.URLWarning)
 	}
 	return &app.App{
 		Config:    cfg,
@@ -228,7 +233,25 @@ func (o Options) triageCmd(dir *string, dry *bool) *cobra.Command {
 					continue
 				}
 				n++
+				interactive := isTerminal(o.In)
+				if !a.AssumeYes && !interactive {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", it.ID, it.Title)
+					fmt.Fprintln(cmd.OutOrStdout(), "Pass --yes to accept, or run anvil with no arguments to triage interactively.")
+					continue
+				}
 				sug, err := a.Suggest(context.Background(), it)
+				if err != nil && (errors.Is(err, model.ErrAgentChat) || fai.AgentChatDown(err)) {
+					fmt.Fprintf(cmd.OutOrStdout(), "%s  %s\n", it.ID, it.Title)
+					if !interactive {
+						fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI is down. Run anvil with no arguments to set a priority.")
+						continue
+					}
+					fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI is down. Enter a priority and category.")
+					if err := o.saveManual(cmd, a, it.ID); err != nil {
+						return err
+					}
+					continue
+				}
 				if err != nil {
 					return err
 				}
@@ -238,10 +261,6 @@ func (o Options) triageCmd(dir *string, dry *bool) *cobra.Command {
 				}
 				choice := "a"
 				if !a.AssumeYes {
-					if !isTerminal(o.In) {
-						fmt.Fprintln(cmd.OutOrStdout(), "Pass --yes to accept, or run anvil with no arguments to triage interactively.")
-						continue
-					}
 					fmt.Fprint(cmd.OutOrStdout(), "Accept [a], override [o], skip [s]? ")
 					line, err := readCmdLine(o.In)
 					if err != nil {
@@ -256,21 +275,9 @@ func (o Options) triageCmd(dir *string, dry *bool) *cobra.Command {
 					}
 					fmt.Fprintln(cmd.OutOrStdout(), "Saved.")
 				case "o":
-					fmt.Fprint(cmd.OutOrStdout(), "priority [P1 P2 P3 P4]: ")
-					pri, err := readCmdLine(o.In)
-					if err != nil {
+					if err := o.saveManual(cmd, a, it.ID); err != nil {
 						return err
 					}
-					fmt.Fprint(cmd.OutOrStdout(), "category: ")
-					cat, err := readCmdLine(o.In)
-					if err != nil {
-						return err
-					}
-					over := model.NormalizeSuggestion(model.Suggestion{Priority: pri, Category: cat, Reason: "override"})
-					if err := a.SaveTriage(context.Background(), it.ID, over); err != nil {
-						return err
-					}
-					fmt.Fprintln(cmd.OutOrStdout(), "Saved.")
 				default:
 					fmt.Fprintln(cmd.OutOrStdout(), "Skipped.")
 				}
@@ -288,6 +295,7 @@ func (o Options) triageCmd(dir *string, dry *bool) *cobra.Command {
 
 func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 	var yes bool
+	var bodyFile string
 	cmd := &cobra.Command{
 		Use:   "solve <id>",
 		Short: "Draft a reply, edit it, and send it after confirmation",
@@ -301,50 +309,82 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			draft, err := a.Draft(context.Background(), it)
-			if err != nil && !errors.Is(err, model.ErrAgentChat) && !errors.Is(err, model.ErrCursor) {
-				return err
-			}
-			if errors.Is(err, model.ErrAgentChat) {
-				fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI can't draft replies from this connection right now. Edit the reply, then confirm to send.")
-			}
-			if errors.Is(err, model.ErrCursor) {
-				fmt.Fprintln(cmd.OutOrStdout(), cursor.Notice(err, false))
-			}
-			if a.DryRun {
-				fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would send this reply to %s\n\n%s\n", it.ID, draft)
-				return nil
-			}
-			path, err := editor.WriteDraft(draft)
-			if err != nil {
-				return err
-			}
-			defer os.Remove(path)
-			if a.Editor != nil {
-				if err := a.Editor(path); err != nil {
-					return err
-				}
-			} else if isTerminal(o.In) {
-				ec, err := editor.Command(path)
+			supplied := strings.TrimSpace(bodyFile) != ""
+			var body string
+			if supplied {
+				b, err := os.ReadFile(bodyFile)
 				if err != nil {
 					return err
 				}
-				ec.Stdin, ec.Stdout, ec.Stderr = os.Stdin, os.Stdout, os.Stderr
-				if err := ec.Run(); err != nil {
+				body = string(b)
+			} else {
+				draft, err := a.Draft(context.Background(), it)
+				if err != nil {
+					if errors.Is(err, model.ErrCursor) {
+						fmt.Fprintln(cmd.OutOrStdout(), cursor.Notice(err, false))
+					} else if errors.Is(err, model.ErrAgentChat) {
+						fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI can't draft replies from this connection right now. Edit the greeting, then confirm to send.")
+					} else {
+						fmt.Fprintln(cmd.OutOrStdout(), "Couldn't draft a reply. Starting from a greeting you can edit.")
+					}
+					draft = triage.Starter(it)
+				}
+				body = draft
+			}
+			if a.DryRun {
+				fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would send this reply to %s\n\n%s\n", it.ID, body)
+				return nil
+			}
+			editorRan := false
+			if !supplied || a.Editor != nil || isTerminal(o.In) {
+				path, err := editor.WriteDraft(body)
+				if err != nil {
+					return err
+				}
+				defer os.Remove(path)
+				if a.Editor != nil {
+					editorRan = true
+					if err := a.Editor(path); err != nil {
+						return err
+					}
+				} else if isTerminal(o.In) {
+					editorRan = true
+					ec, err := editor.Command(path)
+					if err != nil {
+						return err
+					}
+					ec.Stdin, ec.Stdout, ec.Stderr = os.Stdin, os.Stdout, os.Stderr
+					if err := ec.Run(); err != nil {
+						return err
+					}
+				}
+				body, err = editor.ReadDraft(path)
+				if err != nil {
 					return err
 				}
 			}
-			body, err := editor.ReadDraft(path)
-			if err != nil {
-				return err
+			fmt.Fprintf(cmd.OutOrStdout(), "%s\n\n", strings.TrimRight(body, "\n"))
+			// A pipe, including Git Bash mintty, is not a terminal. An unseen
+			// AI draft is not sent from there, even with --yes.
+			if !editorRan && !isTerminal(o.In) {
+				if !supplied {
+					fmt.Fprintln(cmd.OutOrStdout(), "Not sent. Stdin is not a terminal, so an unseen draft was not sent. Pass --body-file and --yes.")
+					return nil
+				}
+				if !a.AssumeYes {
+					fmt.Fprintln(cmd.OutOrStdout(), "Not sent. Pass --yes to send the reply in --body-file.")
+					return nil
+				}
 			}
-			ok, err := a.Confirm("Send this reply? [y/N] ")
-			if err != nil {
-				return err
-			}
-			if !ok {
-				fmt.Fprintln(cmd.OutOrStdout(), "Not sent.")
-				return nil
+			if !a.AssumeYes {
+				ok, err := a.Confirm("Send this reply? [y/N] ")
+				if err != nil {
+					return err
+				}
+				if !ok {
+					fmt.Fprintln(cmd.OutOrStdout(), "Not sent.")
+					return nil
+				}
 			}
 			if err := a.Send(context.Background(), it, body); err != nil {
 				return err
@@ -354,7 +394,31 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 		},
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "send the reply without the y/N prompt")
+	cmd.Flags().StringVar(&bodyFile, "body-file", "", "send this file instead of an unseen AI draft")
 	return cmd
+}
+
+func (o Options) saveManual(cmd *cobra.Command, a *app.App, id string) error {
+	if a.DryRun {
+		fmt.Fprintln(cmd.OutOrStdout(), "dry-run: would save a manual priority.")
+		return nil
+	}
+	fmt.Fprint(cmd.OutOrStdout(), "priority [P1 P2 P3 P4]: ")
+	pri, err := readCmdLine(o.In)
+	if err != nil {
+		return err
+	}
+	fmt.Fprint(cmd.OutOrStdout(), "category: ")
+	cat, err := readCmdLine(o.In)
+	if err != nil {
+		return err
+	}
+	over := model.NormalizeSuggestion(model.Suggestion{Priority: pri, Category: cat, Reason: "override"})
+	if err := a.SaveTriage(context.Background(), id, over); err != nil {
+		return err
+	}
+	fmt.Fprintln(cmd.OutOrStdout(), "Saved.")
+	return nil
 }
 
 func (o Options) statusCmd(dir *string, dry *bool) *cobra.Command {
@@ -441,6 +505,10 @@ func (o Options) authCmd(dir *string, dry *bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if a.DryRun {
+				fmt.Fprintln(cmd.OutOrStdout(), "dry-run: would store the FoundryAI token.")
+				return nil
+			}
 			if err := a.SaveToken(pw); err != nil {
 				return err
 			}
@@ -455,6 +523,10 @@ func (o Options) authCmd(dir *string, dry *bool) *cobra.Command {
 			a, err := o.build(*dir, *dry, false)
 			if err != nil {
 				return err
+			}
+			if a.DryRun {
+				fmt.Fprintln(cmd.OutOrStdout(), "dry-run: would remove the FoundryAI token.")
+				return nil
 			}
 			if err := a.DeleteToken(); err != nil {
 				return err
@@ -503,6 +575,8 @@ func dash(s string) string {
 	return s
 }
 
+// isTerminal is false for a pipe. Git Bash mintty on Windows presents stdin
+// as a pipe, so it is not treated as a console.
 func isTerminal(r io.Reader) bool {
 	f, ok := r.(*os.File)
 	if !ok {

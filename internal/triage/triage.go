@@ -35,6 +35,23 @@ body:
 	return Parse(raw)
 }
 
+// IsStarter reports an empty reply or one that is still the placeholder greeting.
+func IsStarter(it model.Item, body string) bool {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return true
+	}
+	start := strings.TrimSpace(Starter(it))
+	if body == start {
+		return true
+	}
+	first := start
+	if i := strings.IndexByte(start, '\n'); i >= 0 {
+		first = strings.TrimSpace(start[:i])
+	}
+	return body == first
+}
+
 // Starter is a reply the user can edit when FoundryAI cannot draft one.
 func Starter(it model.Item) string {
 	name := strings.TrimSpace(it.Requester)

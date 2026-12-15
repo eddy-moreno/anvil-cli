@@ -7,6 +7,16 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
 
+func TestIsStarter(t *testing.T) {
+	it := model.Item{Requester: "Bob", Title: "VPN"}
+	if !IsStarter(it, "") || !IsStarter(it, "Hi Bob,") || !IsStarter(it, Starter(it)) {
+		t.Fatal("placeholder should be refused")
+	}
+	if IsStarter(it, "Hi Bob,\n\nThe VPN is on.") {
+		t.Fatal("a finished reply is not a placeholder")
+	}
+}
+
 type script struct{ replies []string }
 
 func (s *script) Complete(context.Context, string) (string, error) {

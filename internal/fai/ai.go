@@ -4,24 +4,36 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"time"
 )
 
-// AgentChatDown reports the FoundryAI bug where agent_ask is routed to a
-// server that does not run agent chats (502/503, or the sandbox pool refusal).
+var http5xx = regexp.MustCompile(`\b5\d\d\b`)
+
+// AgentChatDown reports that the configured AI tool cannot answer right now:
+// any HTTP 5xx, a timeout, a sandbox refusal, or a job that still has no answer.
 func AgentChatDown(err error) bool {
 	if err == nil {
 		return false
 	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
 	s := strings.ToLower(err.Error())
+	if strings.Contains(s, "timeout") || strings.Contains(s, "deadline") || strings.Contains(s, "client.timeout") {
+		return true
+	}
+	if strings.Contains(s, "agent job has no answer yet") {
+		return true
+	}
 	if strings.Contains(s, "docker_max_total_sandboxes") || strings.Contains(s, "refusing to spawn") || strings.Contains(s, "job_failed") {
 		return true
 	}
-	if strings.Contains(s, "agent_ask") && (strings.Contains(s, "502") || strings.Contains(s, "503") || strings.Contains(s, "bad gateway")) {
+	if strings.Contains(s, "bad gateway") || strings.Contains(s, "service unavailable") || strings.Contains(s, "gateway timeout") || strings.Contains(s, "internal server error") {
 		return true
 	}
-	return false
+	return http5xx.MatchString(s)
 }
 
 // Completer asks a FoundryAI agent tool for text. agent_ask is the default.
@@ -32,6 +44,10 @@ type Completer struct {
 	JobTool   string
 	Slug      string
 	TimeoutS  int
+	// PollWait is the first pause between agent_job_get calls. Zero means 300ms.
+	PollWait time.Duration
+	// Polls is how many times to read the job. Zero means 4.
+	Polls int
 }
 
 // Complete sends prompt and returns the agent's answer.
@@ -75,39 +91,76 @@ func (c Completer) Complete(ctx context.Context, prompt string) (string, error) 
 	if job == "" {
 		return "", errors.New("AI tool returned no answer")
 	}
-	raw, err = c.Client.Call(ctx, jobTool, map[string]any{"job_id": job})
-	if err != nil {
-		return "", err
+	wait := c.PollWait
+	if wait <= 0 {
+		wait = 300 * time.Millisecond
 	}
-	answer, _ = answerOf(raw)
-	if answer == "" {
-		return "", errors.New("agent job has no answer yet")
+	attempts := c.Polls
+	if attempts <= 0 {
+		attempts = 4
 	}
-	return answer, nil
+	var lastErr error
+	for i := 0; i < attempts; i++ {
+		if i > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+			if wait < 2*time.Second {
+				wait *= 2
+			}
+		}
+		raw, err = c.Client.Call(ctx, jobTool, map[string]any{"job_id": job})
+		if err != nil {
+			lastErr = err
+			if AgentChatDown(err) {
+				return "", err
+			}
+			continue
+		}
+		answer, _ = answerOf(raw)
+		if answer != "" {
+			return answer, nil
+		}
+		lastErr = errors.New("agent job has no answer yet")
+	}
+	if lastErr != nil {
+		return "", lastErr
+	}
+	return "", errors.New("agent job has no answer yet")
 }
 
 func answerOf(raw json.RawMessage) (answer, job string) {
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return "", ""
+	}
 	var m map[string]any
 	if err := json.Unmarshal(raw, &m); err != nil {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			return s, ""
+			s = strings.TrimSpace(s)
+			if s != "" && !strings.HasPrefix(s, "{") && !strings.HasPrefix(s, "[") {
+				return s, ""
+			}
 		}
-		return strings.TrimSpace(string(raw)), ""
+		return "", ""
 	}
 	if a, _ := m["answer"].(string); strings.TrimSpace(a) != "" {
-		return a, ""
+		return strings.TrimSpace(a), ""
 	}
 	if res, ok := m["result"].(map[string]any); ok {
 		if a, _ := res["answer"].(string); strings.TrimSpace(a) != "" {
-			return a, ""
+			return strings.TrimSpace(a), ""
 		}
 	}
 	if id, _ := m["job_id"].(string); id != "" {
 		return "", id
 	}
 	if t, _ := m["text"].(string); strings.TrimSpace(t) != "" && len(m) == 1 {
-		return t, ""
+		return strings.TrimSpace(t), ""
 	}
-	return strings.TrimSpace(string(raw)), ""
+	return "", ""
 }

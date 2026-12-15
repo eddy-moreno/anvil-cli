@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,8 @@ type Config struct {
 	GChat     GChat     `json:"gchat"`
 	Tools     fai.Names `json:"tools"`
 	Sources   []string  `json:"sources,omitempty"`
+	// URLWarning is set when the host is not FoundryAI's. It is not saved.
+	URLWarning string `json:"-"`
 }
 
 // Jira holds the search anvil runs and the status names used when transitioning.
@@ -158,7 +161,26 @@ func Load(dir string) (Config, error) {
 		return cfg, fmt.Errorf("draft_with must be cursor or fai")
 	}
 	cfg.Tools = fai.DefaultNames().Overlay(cfg.Tools)
+	if err := checkBaseURL(&cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+func checkBaseURL(cfg *Config) error {
+	u, err := url.Parse(strings.TrimSpace(cfg.FAIBaseURL))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("fai_base_url must be an https URL")
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if u.Scheme != "https" && !loopback {
+		return fmt.Errorf("fai_base_url must be https")
+	}
+	if host != "foundryai.groupondev.com" {
+		cfg.URLWarning = fmt.Sprintf("warning: fai_base_url host is %s, expected foundryai.groupondev.com", host)
+	}
+	return nil
 }
 
 // SourceOn reports whether name is enabled. An empty list enables every source.

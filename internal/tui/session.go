@@ -251,6 +251,11 @@ func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Paste || (msg.Type == tea.KeyRunes && len(msg.Runes) > 1) {
 		return m, nil
 	}
+	// A send or a status save is still in flight. Leaving now would hide
+	// the result, and a second y could send again.
+	if m.loading && (m.loadMsg == "Sending..." || m.loadMsg == "Saving status...") {
+		return m, nil
+	}
 	switch msg.String() {
 	case "ctrl+c", "q":
 		return m, tea.Quit
@@ -688,6 +693,10 @@ func (m *Model) afterDecision() (tea.Model, tea.Cmd) {
 	return m, m.suggestCmd(m.queue[m.qpos])
 }
 
+func hasThreadOrSpace(it model.Item) bool {
+	return strings.TrimSpace(it.Space) != "" || strings.TrimSpace(it.ThreadRef) != "" || len(it.Thread) > 0
+}
+
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	m.detail = it
 	m.draft = ""
@@ -700,7 +709,7 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	gen := m.bump()
 	return m, func() tea.Msg {
 		full := it
-		if got, err := m.api.Get(context.Background(), it.ID); err == nil {
+		if got, err := m.api.Get(context.Background(), it.ID); err == nil && hasThreadOrSpace(got) {
 			full = got
 		}
 		text, err := m.api.Draft(context.Background(), full)

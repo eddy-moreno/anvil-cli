@@ -56,12 +56,25 @@ func newClient(baseURL, token, protocol string) *Client {
 		token:    token,
 		want:     protocol,
 		protocol: protocol,
-		http:     &http.Client{},
+		http:     &http.Client{Timeout: 3 * time.Minute},
 	}
+}
+
+// ConnectDeadline is the limit for initialize and tools/list when the caller
+// did not set one.
+const ConnectDeadline = 20 * time.Second
+
+func bound(ctx context.Context, d time.Duration) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, d)
 }
 
 // Dial connects and performs the MCP initialize handshake.
 func Dial(ctx context.Context, baseURL, token, protocol string) (*Client, error) {
+	ctx, cancel := bound(ctx, ConnectDeadline)
+	defer cancel()
 	c := newClient(baseURL, token, protocol)
 	if err := c.Connect(ctx); err != nil {
 		return nil, err
@@ -126,6 +139,8 @@ func (c *Client) Call(ctx context.Context, name string, args map[string]any) (js
 
 // ListTools returns every tool, following nextCursor.
 func (c *Client) ListTools(ctx context.Context) ([]Tool, error) {
+	ctx, cancel := bound(ctx, ConnectDeadline)
+	defer cancel()
 	var all []Tool
 	cursor := ""
 	for page := 0; page < 50; page++ {

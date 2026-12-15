@@ -120,7 +120,7 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 		"responseContentFormat": "markdown",
 	})
 	if err != nil {
-		return model.Item{}, err
+		return it, nil
 	}
 	it.Thread = parseComments(comments)
 	return it, nil

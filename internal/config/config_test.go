@@ -73,6 +73,24 @@ func TestDraftWith(t *testing.T) {
 	}
 }
 
+func TestBaseURLMustBeHTTPS(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(`{"fai_base_url":"http://example.com/mcp"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(dir); err == nil {
+		t.Fatal("expected http to be rejected")
+	}
+	t.Setenv("ANVIL_FAI_URL", "https://other.example/mcp")
+	cfg, err := Load(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.URLWarning == "" || cfg.FAIBaseURL != "https://other.example/mcp" {
+		t.Fatalf("%+v", cfg.URLWarning)
+	}
+}
+
 func TestMissingFile(t *testing.T) {
 	cfg, err := Load(t.TempDir())
 	if err != nil {

@@ -3,6 +3,7 @@ package gchat
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
@@ -59,6 +60,41 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 	}
 	if !sent {
 		t.Fatal("send was not called with space and thread")
+	}
+}
+
+func TestGetRejectsADifferentMessage(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		return map[string]any{"messages": []any{map[string]any{
+			"name": "spaces/AAA/messages/9",
+			"text": "other",
+		}}}, nil
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.Default().GChat)
+	_, err = src.Get(context.Background(), "spaces/AAA/messages/1")
+	if err == nil {
+		t.Fatal("expected a miss")
+	}
+}
+
+func TestReplyRequiresConversation(t *testing.T) {
+	src := New(nil, fai.DefaultNames(), config.GChat{})
+	err := src.Reply(context.Background(), model.Item{NativeID: "hello"}, "hi")
+	if err == nil || !strings.Contains(err.Error(), "conversation") {
+		t.Fatal(err)
+	}
+}
+
+func TestParseMessagesReturnsErrors(t *testing.T) {
+	if _, err := parseMessages([]byte(`{`)); err == nil {
+		t.Fatal("expected a parse error")
 	}
 }
 

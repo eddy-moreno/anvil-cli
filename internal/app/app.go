@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
@@ -46,7 +47,12 @@ type App struct {
 	fc          *fai.Client
 	tokenSource string
 	aiDown      bool
+	aiDownAt    time.Time
+	mu          sync.Mutex
 }
+
+// aiDownFor is how long a failed agent chat stays skipped before anvil tries again.
+const aiDownFor = 3 * time.Minute
 
 func (a *App) now() time.Time {
 	if a != nil && a.Now != nil {
@@ -84,9 +90,13 @@ func (a *App) ring() secrets.Ring {
 }
 
 func (a *App) client(ctx context.Context) (*fai.Client, string, error) {
+	a.mu.Lock()
 	if a.fc != nil {
-		return a.fc, a.tokenSource, nil
+		c, src := a.fc, a.tokenSource
+		a.mu.Unlock()
+		return c, src, nil
 	}
+	a.mu.Unlock()
 	tok, src, err := secrets.Resolve(a.ring())
 	if err != nil {
 		return nil, "", err
@@ -95,9 +105,68 @@ func (a *App) client(ctx context.Context) (*fai.Client, string, error) {
 	if err != nil {
 		return nil, src, fmt.Errorf("%s", redact.Secret(tok, err.Error()))
 	}
-	a.fc = c
-	a.tokenSource = src
+	a.mu.Lock()
+	if a.fc == nil {
+		a.fc = c
+		a.tokenSource = src
+	} else {
+		c = a.fc
+		src = a.tokenSource
+	}
+	a.mu.Unlock()
 	return c, src, nil
+}
+
+// sessionRejected is an MCP session FoundryAI no longer accepts.
+func sessionRejected(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := err.Error()
+	if strings.Contains(s, "HTTP 404") {
+		return true
+	}
+	return strings.Contains(s, "HTTP 400") && strings.Contains(strings.ToLower(s), "mcp-session-id")
+}
+
+// invoke runs fn and, once, dials again when FoundryAI rejects the session.
+func (a *App) invoke(ctx context.Context, fn func(*fai.Client) error) error {
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return err
+	}
+	err = fn(c)
+	if !sessionRejected(err) {
+		return err
+	}
+	a.mu.Lock()
+	a.fc = nil
+	a.mu.Unlock()
+	c, _, err = a.client(ctx)
+	if err != nil {
+		return err
+	}
+	return fn(c)
+}
+
+func (a *App) agentDown() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.aiDown {
+		return false
+	}
+	if !a.aiDownAt.IsZero() && a.now().Sub(a.aiDownAt) >= aiDownFor {
+		a.aiDown = false
+		return false
+	}
+	return true
+}
+
+func (a *App) markAIDown() {
+	a.mu.Lock()
+	a.aiDown = true
+	a.aiDownAt = a.now()
+	a.mu.Unlock()
 }
 
 func (a *App) adapters(c *fai.Client) []sources.Source {
@@ -131,53 +200,63 @@ func (a *App) adapter(c *fai.Client, name string) (sources.Source, error) {
 // A source that fails is reported in warnings. The error is set only when
 // every source failed or the token is missing.
 func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string, error) {
-	c, _, err := a.client(ctx)
-	if err != nil {
-		return nil, nil, err
-	}
-	srcs := a.adapters(c)
 	var items []model.Item
 	var warns []string
-	ok := 0
-	for _, s := range srcs {
-		got, err := s.List(ctx)
-		if err != nil {
-			warns = append(warns, connect.Format(s.Name(), err))
-			continue
-		}
-		ok++
-		for _, it := range got {
-			a.Store.Apply(&it)
-			if f.Match(it) {
-				items = append(items, it)
+	err := a.invoke(ctx, func(c *fai.Client) error {
+		items = nil
+		warns = nil
+		srcs := a.adapters(c)
+		ok := 0
+		for _, s := range srcs {
+			got, err := s.List(ctx)
+			if err != nil {
+				if sessionRejected(err) {
+					return err
+				}
+				warns = append(warns, connect.Format(s.Name(), err))
+				continue
+			}
+			ok++
+			for _, it := range got {
+				it.SourceStatus = it.Status
+				a.Store.Apply(&it)
+				if f.Match(it) {
+					items = append(items, it)
+				}
 			}
 		}
-	}
+		if ok == 0 && len(warns) > 0 {
+			return errors.New(strings.Join(warns, "; "))
+		}
+		return nil
+	})
 	model.Sort(items)
-	if ok == 0 && len(warns) > 0 {
-		return nil, warns, errors.New(strings.Join(warns, "; "))
-	}
-	return items, warns, nil
+	return items, warns, err
 }
 
 // Get loads one item and applies the local overlay.
 func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
-	c, _, err := a.client(ctx)
-	if err != nil {
-		return model.Item{}, err
-	}
 	source, native, err := model.SplitID(id)
 	if err != nil {
 		return model.Item{}, err
 	}
-	s, err := a.adapter(c, source)
+	var it model.Item
+	err = a.invoke(ctx, func(c *fai.Client) error {
+		s, err := a.adapter(c, source)
+		if err != nil {
+			return err
+		}
+		got, err := s.Get(ctx, native)
+		if err != nil {
+			return err
+		}
+		it = got
+		return nil
+	})
 	if err != nil {
 		return model.Item{}, err
 	}
-	it, err := s.Get(ctx, native)
-	if err != nil {
-		return model.Item{}, err
-	}
+	it.SourceStatus = it.Status
 	a.Store.Apply(&it)
 	return it, nil
 }
@@ -185,16 +264,17 @@ func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
 // Suggest asks FoundryAI for a priority and category.
 // When agent chat is down, it returns ErrAgentChat and does not call again.
 func (a *App) Suggest(ctx context.Context, it model.Item) (model.Suggestion, error) {
-	if a.aiDown {
+	if a.agentDown() {
 		return model.Suggestion{}, model.ErrAgentChat
 	}
-	c, _, err := a.client(ctx)
-	if err != nil {
-		return model.Suggestion{}, err
-	}
-	sug, err := triage.Suggest(ctx, a.completer(c), it)
+	var sug model.Suggestion
+	err := a.invoke(ctx, func(c *fai.Client) error {
+		var err error
+		sug, err = triage.Suggest(ctx, a.completer(c), it)
+		return err
+	})
 	if fai.AgentChatDown(err) {
-		a.aiDown = true
+		a.markAIDown()
 		return model.Suggestion{}, model.ErrAgentChat
 	}
 	return sug, err
@@ -207,16 +287,17 @@ func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
 	if a.usesCursor() {
 		return a.draftCursor(ctx, it)
 	}
-	if a.aiDown {
+	if a.agentDown() {
 		return triage.Starter(it), model.ErrAgentChat
 	}
-	c, _, err := a.client(ctx)
-	if err != nil {
-		return "", err
-	}
-	text, err := triage.Draft(ctx, a.completer(c), it)
+	var text string
+	err := a.invoke(ctx, func(c *fai.Client) error {
+		var err error
+		text, err = triage.Draft(ctx, a.completer(c), it)
+		return err
+	})
 	if fai.AgentChatDown(err) {
-		a.aiDown = true
+		a.markAIDown()
 		return triage.Starter(it), model.ErrAgentChat
 	}
 	return text, err
@@ -282,15 +363,16 @@ func (a *App) Send(ctx context.Context, it model.Item, body string) error {
 	if body == "" {
 		return errors.New("reply is empty")
 	}
-	c, _, err := a.client(ctx)
-	if err != nil {
-		return err
+	if triage.IsStarter(it, body) {
+		return errors.New("reply is still the placeholder greeting")
 	}
-	s, err := a.adapter(c, it.Source)
-	if err != nil {
-		return err
-	}
-	return s.Reply(ctx, it, body)
+	return a.invoke(ctx, func(c *fai.Client) error {
+		s, err := a.adapter(c, it.Source)
+		if err != nil {
+			return err
+		}
+		return s.Reply(ctx, it, body)
+	})
 }
 
 // SetStatus stores the local status and, when remote is set, updates the source.
@@ -298,21 +380,20 @@ func (a *App) SetStatus(ctx context.Context, it model.Item, st model.Status, rem
 	if a.DryRun {
 		return model.ErrDryRun
 	}
-	if err := a.Store.SetStatus(it.ID, st); err != nil {
+	if err := a.Store.SetStatus(it.ID, st, it.SourceStatus); err != nil {
 		return err
 	}
 	if !remote {
 		return nil
 	}
-	c, _, err := a.client(ctx)
+	err := a.invoke(ctx, func(c *fai.Client) error {
+		s, err := a.adapter(c, it.Source)
+		if err != nil {
+			return err
+		}
+		return s.SetStatus(ctx, it, st)
+	})
 	if err != nil {
-		return fmt.Errorf("saved locally; source update failed: %w", err)
-	}
-	s, err := a.adapter(c, it.Source)
-	if err != nil {
-		return fmt.Errorf("saved locally; source update failed: %w", err)
-	}
-	if err := s.SetStatus(ctx, it, st); err != nil {
 		if errors.Is(err, sources.ErrRemoteUnsupported) {
 			return sources.ErrRemoteUnsupported
 		}
@@ -323,6 +404,9 @@ func (a *App) SetStatus(ctx context.Context, it model.Item, st model.Status, rem
 
 // SaveToken stores the FoundryAI token in the OS credential store.
 func (a *App) SaveToken(token string) error {
+	if a.DryRun {
+		return model.ErrDryRun
+	}
 	token = strings.TrimSpace(token)
 	if token == "" {
 		return errors.New("token is empty")
@@ -330,14 +414,21 @@ func (a *App) SaveToken(token string) error {
 	if err := a.ring().Set(secrets.Service, secrets.Account, token); err != nil {
 		return fmt.Errorf("credential store: %s", redact.Secret(token, err.Error()))
 	}
+	a.mu.Lock()
 	a.fc = nil
+	a.mu.Unlock()
 	return nil
 }
 
 // DeleteToken removes the token from the OS credential store.
 func (a *App) DeleteToken() error {
+	if a.DryRun {
+		return model.ErrDryRun
+	}
 	err := a.ring().Delete(secrets.Service, secrets.Account)
+	a.mu.Lock()
 	a.fc = nil
+	a.mu.Unlock()
 	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
 		return err
 	}
@@ -361,8 +452,10 @@ func (a *App) Doctor(ctx context.Context) (string, error) {
 		fmt.Fprintf(&b, "  connect:    failed\n")
 		return b.String(), fmt.Errorf("%s", redact.Secret(tok, dialErr.Error()))
 	}
+	a.mu.Lock()
 	a.fc = c
 	a.tokenSource = src
+	a.mu.Unlock()
 	fmt.Fprintf(&b, "  protocol:   %s\n", c.Protocol())
 	id, err := c.WhoAmI(ctx, a.Config.Tools.WhoAmI)
 	if err != nil {
