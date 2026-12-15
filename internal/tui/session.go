@@ -1170,7 +1170,8 @@ func clipRunes(s string, n int) string {
 
 func runeLen(s string) int { return len([]rune(s)) }
 
-// row renders one list line inside width columns.
+// row renders one list line inside width columns. Wider windows give the
+// extra space to the id, the title, and the requester.
 func row(sel bool, it model.Item, now time.Time, width int) string {
 	mark := " "
 	if sel {
@@ -1184,16 +1185,68 @@ func row(sel bool, it model.Item, now time.Time, width int) string {
 	if cat == "" {
 		cat = "-"
 	}
-	line := fmt.Sprintf("%s %-14s %-5s %-14s %-8s %3s %-2s %-8s %s",
+	idW, titleW, whoW := listColumns(width)
+	line := fmt.Sprintf("%s %-*s %-5s %-*s %-*s %3s %-2s %-8s %s",
 		mark,
-		clipRunes(it.ID, 14),
+		idW, clipRunes(it.ID, idW),
 		clipRunes(it.Source, 5),
-		clipRunes(it.Title, 14),
-		clipRunes(it.Requester, 8),
+		titleW, clipRunes(it.Title, titleW),
+		whoW, clipRunes(it.Requester, whoW),
 		model.Age(it.CreatedAt, now),
 		pri,
 		clipRunes(cat, 8),
 		it.Status,
 	)
 	return clipRunes(line, width)
+}
+
+func listHeader(width int) string {
+	idW, titleW, whoW := listColumns(width)
+	line := fmt.Sprintf("  %-*s %-5s %-*s %-*s %3s %-2s %-8s %s",
+		idW, "id", "src", titleW, "title", whoW, "who", "age", "pr", "category", "status")
+	return clipRunes(line, width)
+}
+
+func listColumns(width int) (idW, titleW, whoW int) {
+	idW, titleW, whoW = 14, 14, 8
+	if width <= 80 {
+		return idW, titleW, whoW
+	}
+	// mark, src, age, priority, category, status, and the gaps between them.
+	const fixed = 46
+	flex := width - fixed
+	if flex < idW+titleW+whoW {
+		return idW, titleW, whoW
+	}
+	idW = 24
+	whoW = 16
+	if flex > 90 {
+		whoW = 22
+	}
+	titleW = flex - idW - whoW
+	if titleW < 14 {
+		titleW = 14
+	}
+	return idW, titleW, whoW
+}
+
+// rowExtra is the selected request's description, so the list shows more
+// than the clipped title.
+func rowExtra(it model.Item, width int) string {
+	body := strings.TrimSpace(it.Body)
+	body = strings.Join(strings.Fields(body), " ")
+	title := strings.TrimSpace(it.Title)
+	var text string
+	switch {
+	case body != "" && body != title:
+		text = title + " — " + body
+	case title != "":
+		text = title
+	default:
+		return ""
+	}
+	if width < 4 {
+		return ""
+	}
+	return "  " + clipRunes(text, width-2)
 }

@@ -107,10 +107,13 @@ func (m *Model) paintedBlock(text string, paint func(string) string) string {
 }
 
 func (m *Model) cols() int {
-	if m.width > 0 && m.width < 80 {
-		return m.width
+	if m.width <= 0 {
+		return 80
 	}
-	return 80
+	if m.width > 200 {
+		return 200
+	}
+	return m.width
 }
 
 func (m *Model) helpLine() string {
@@ -157,7 +160,7 @@ func (m *Model) viewList() string {
 	fmt.Fprintf(&b, "requests %d\n", len(vis))
 	b.WriteString(m.filterLine())
 	b.WriteByte('\n')
-	b.WriteString(hint(clipRunes("  id             src   title          who      age pr category status", m.cols())))
+	b.WriteString(hint(listHeader(m.cols())))
 	b.WriteByte('\n')
 	if len(vis) == 0 {
 		b.WriteString("No requests matched.\n")
@@ -175,6 +178,12 @@ func (m *Model) viewList() string {
 		}
 		b.WriteString(line)
 		b.WriteByte('\n')
+		if i == m.cursor {
+			if extra := rowExtra(vis[i], m.cols()); extra != "" {
+				b.WriteString(hint(extra))
+				b.WriteByte('\n')
+			}
+		}
 	}
 	return b.String()
 }
