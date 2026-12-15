@@ -315,8 +315,8 @@ func (a *App) Doctor(ctx context.Context) (string, error) {
 	fmt.Fprintf(&b, "  name:       %s\n", id.Name)
 	fmt.Fprintf(&b, "  email:      %s\n", id.Email)
 	fmt.Fprintf(&b, "  credential: %s\n", id.Credential)
-	if id.Credential != "" && id.Credential != "stack_pat" {
-		fmt.Fprintf(&b, "  warning:    credential is %q, expected stack_pat\n", id.Credential)
+	if note := credentialNote(id.Credential); note != "" {
+		b.WriteString(note)
 	}
 	tools, err := c.ListTools(ctx)
 	if err != nil {
@@ -344,6 +344,17 @@ func (a *App) Doctor(ctx context.Context) (string, error) {
 	}
 	fmt.Fprintf(&b, "  ai:         %s (%s)\n", ai, state)
 	return b.String(), nil
+}
+
+// credentialNote warns only when whoami reports a credential that is not a
+// personal access token. user_pat is a user token; stack_pat is a stack token.
+func credentialNote(kind string) string {
+	switch kind {
+	case "", "user_pat", "stack_pat":
+		return ""
+	default:
+		return fmt.Sprintf("  warning:    credential is %q, expected user_pat or stack_pat\n", kind)
+	}
 }
 
 // Confirm asks a y/N question. Enter and anything other than y/yes is no.

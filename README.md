@@ -64,7 +64,7 @@ anvil doctor
 
 `anvil auth login` asks for a FoundryAI personal access token and does not echo it. The token is stored in Windows Credential Manager as the generic credential `anvil:fai-token`. It is not printed and it is not written into the config folder.
 
-`anvil doctor` calls FAI `whoami` and `tools/list`. A working token reports credential `stack_pat`.
+`anvil doctor` calls FAI `whoami` and `tools/list`. A personal access token reports credential `user_pat` or `stack_pat`.
 
 `go install` above uses the default branch. To build this checkout:
 
@@ -160,7 +160,7 @@ This environment can reach FAI's documentation and `whoami` (credential `stack_p
 
 **Endpoint.** FoundryAI's "Connecting your AI tools" page gives the streamable HTTP URL `https://foundryai.groupondev.com/api/mcp/http`. That is the default. The older SSE URL is `https://foundryai.groupondev.com/api/mcp/sse`; anvil speaks streamable HTTP (JSON-RPC `initialize`, `notifications/initialized`, `tools/list`, `tools/call`), including JSON and `text/event-stream` responses and the `Mcp-Session-Id` header. Override it with `ANVIL_FAI_URL` or `fai_base_url`.
 
-**Auth.** `Authorization: Bearer` plus the personal access token. `whoami` returns `credential` as the string `stack_pat`.
+**Auth.** `Authorization: Bearer` plus the personal access token. `whoami` returns `credential` as `user_pat` for a user token or `stack_pat` for a stack token. Both are accepted.
 
 **Jira and Asana arguments.** These match the current Atlassian and Asana MCP tools of the same names, which is how they show up through FAI:
 
