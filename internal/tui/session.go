@@ -10,6 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/eddy-moreno/anvil-cli/internal/cursor"
 	"github.com/eddy-moreno/anvil-cli/internal/editor"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/sources"
@@ -695,7 +696,7 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	m.err = ""
 	m.push(scrSolve)
 	m.loading = true
-	m.loadMsg = "Drafting a reply..."
+	m.loadMsg = "Drafting a reply with Cursor..."
 	gen := m.bump()
 	return m, func() tea.Msg {
 		full := it
@@ -713,9 +714,13 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 	}
 	m.loading = false
 	m.detail = msg.item
-	if errors.Is(msg.err, model.ErrAgentChat) {
+	if errors.Is(msg.err, model.ErrAgentChat) || errors.Is(msg.err, model.ErrCursor) {
 		m.err = ""
-		m.note = "Automatic draft isn't available. The greeting below is the reply. Press e to write it, then y to send."
+		if errors.Is(msg.err, model.ErrCursor) {
+			m.note = cursor.Notice(msg.err, true)
+		} else {
+			m.note = "Automatic draft isn't available. The greeting below is the reply. Press e to write it, then y to send."
+		}
 		m.draft = msg.text
 		if strings.TrimSpace(m.draft) == "" {
 			m.draft = "Hi,\n\n"

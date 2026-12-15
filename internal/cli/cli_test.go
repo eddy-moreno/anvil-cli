@@ -50,6 +50,7 @@ func TestListSolveDoctorAndAuth(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("ANVIL_CONFIG_DIR", dir)
 	t.Setenv("ANVIL_FAI_URL", mock.URL)
+	t.Setenv("ANVIL_DRAFT", "fai")
 	t.Setenv(secrets.EnvVar, token)
 	ring := &secrets.Mem{}
 

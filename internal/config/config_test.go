@@ -49,8 +49,27 @@ func TestLoadEnvAndFile(t *testing.T) {
 	if cfg.Jira.StatusNames["completed"] != "Done" {
 		t.Fatalf("status names %+v", cfg.Jira.StatusNames)
 	}
+	if cfg.DraftWith != "cursor" {
+		t.Fatalf("draft %s", cfg.DraftWith)
+	}
 	if _, err := os.ReadFile(filepath.Join(dir, "config.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestDraftWith(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("ANVIL_DRAFT", "fai")
+	cfg, err := Load(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.DraftWith != "fai" {
+		t.Fatalf("draft %s", cfg.DraftWith)
+	}
+	t.Setenv("ANVIL_DRAFT", "nope")
+	if _, err := Load(dir); err == nil {
+		t.Fatal("expected an error for an unknown draft_with")
 	}
 }
 
