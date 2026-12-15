@@ -41,6 +41,7 @@ type App struct {
 
 	fc          *fai.Client
 	tokenSource string
+	aiDown      bool
 }
 
 func (a *App) now() time.Time {
@@ -178,21 +179,39 @@ func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
 }
 
 // Suggest asks FoundryAI for a priority and category.
+// When agent chat is down, it returns ErrAgentChat and does not call again.
 func (a *App) Suggest(ctx context.Context, it model.Item) (model.Suggestion, error) {
+	if a.aiDown {
+		return model.Suggestion{}, model.ErrAgentChat
+	}
 	c, _, err := a.client(ctx)
 	if err != nil {
 		return model.Suggestion{}, err
 	}
-	return triage.Suggest(ctx, a.completer(c), it)
+	sug, err := triage.Suggest(ctx, a.completer(c), it)
+	if fai.AgentChatDown(err) {
+		a.aiDown = true
+		return model.Suggestion{}, model.ErrAgentChat
+	}
+	return sug, err
 }
 
-// Draft asks FoundryAI for a reply.
+// Draft asks FoundryAI for a reply. When agent chat is down, it returns a
+// starter the user can edit, plus ErrAgentChat, and does not call again.
 func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
+	if a.aiDown {
+		return triage.Starter(it), model.ErrAgentChat
+	}
 	c, _, err := a.client(ctx)
 	if err != nil {
 		return "", err
 	}
-	return triage.Draft(ctx, a.completer(c), it)
+	text, err := triage.Draft(ctx, a.completer(c), it)
+	if fai.AgentChatDown(err) {
+		a.aiDown = true
+		return triage.Starter(it), model.ErrAgentChat
+	}
+	return text, err
 }
 
 func (a *App) completer(c *fai.Client) fai.Completer {

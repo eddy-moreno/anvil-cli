@@ -181,7 +181,7 @@ This environment can reach FAI's documentation and `whoami` (credential `stack_p
 
 **Gmail fields.** `search_threads` takes `query`, `pageSize`, and `view`. `get_message` takes `messageId` and `messageFormat`. `update_message_labels` takes `messageId` plus `addLabelIds` or `removeLabelIds` (`INBOX` and `UNREAD` are the system ids). `label_message` is checked by doctor and is not called. Chat has no remote status.
 
-**AI.** `agent_ask` with `prompt`, `timeout_s`, and an empty slug (the default agent). If the call comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. Point `ai_tool` and `ai_prompt_arg` at another FAI tool if that name changes.
+**AI.** `agent_ask` with `prompt`, `timeout_s`, and an empty slug (the default agent). If the call comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. Point `ai_tool` and `ai_prompt_arg` at another FAI tool if that name changes. FoundryAI currently routes `agent_ask` on this MCP connection to a server that does not run agent chats, so the call can fail with 502 or 503. anvil stops calling it after the first failure. You can still type a reply and send it, and you can pick a priority and category by hand.
 
 ## Development
 

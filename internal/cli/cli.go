@@ -301,8 +301,11 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 				return err
 			}
 			draft, err := a.Draft(context.Background(), it)
-			if err != nil {
+			if err != nil && !errors.Is(err, model.ErrAgentChat) {
 				return err
+			}
+			if errors.Is(err, model.ErrAgentChat) {
+				fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI can't draft replies from this connection right now. Edit the reply, then confirm to send.")
 			}
 			if a.DryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would send this reply to %s\n\n%s\n", it.ID, draft)

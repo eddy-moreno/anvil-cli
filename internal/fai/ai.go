@@ -8,6 +8,22 @@ import (
 	"time"
 )
 
+// AgentChatDown reports the FoundryAI bug where agent_ask is routed to a
+// server that does not run agent chats (502/503, or the sandbox pool refusal).
+func AgentChatDown(err error) bool {
+	if err == nil {
+		return false
+	}
+	s := strings.ToLower(err.Error())
+	if strings.Contains(s, "docker_max_total_sandboxes") || strings.Contains(s, "refusing to spawn") || strings.Contains(s, "job_failed") {
+		return true
+	}
+	if strings.Contains(s, "agent_ask") && (strings.Contains(s, "502") || strings.Contains(s, "503") || strings.Contains(s, "bad gateway")) {
+		return true
+	}
+	return false
+}
+
 // Completer asks a FoundryAI agent tool for text. agent_ask is the default.
 type Completer struct {
 	Client    *Client

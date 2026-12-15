@@ -21,6 +21,10 @@ const (
 // ErrDryRun is returned when a write was refused because dry-run is on.
 var ErrDryRun = errors.New("dry-run: nothing was changed")
 
+// ErrAgentChat means FoundryAI's MCP route cannot run an agent chat.
+// Triage and drafts can continue without that call.
+var ErrAgentChat = errors.New("foundryai agent chat is unavailable from this connection")
+
 // Priorities the triage engine is allowed to store.
 var Priorities = []string{"P1", "P2", "P3", "P4"}
 

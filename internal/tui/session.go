@@ -538,6 +538,8 @@ func (m *Model) openTriage(it model.Item) (tea.Model, tea.Cmd) {
 	m.qpos = 0
 	m.override = false
 	m.suggestion = model.Suggestion{}
+	m.note = ""
+	m.err = ""
 	m.push(scrTriage)
 	m.loading = true
 	m.loadMsg = "Asking FoundryAI..."
@@ -557,6 +559,15 @@ func (m *Model) onSuggest(msg suggestMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.loading = false
+	if errors.Is(msg.err, model.ErrAgentChat) {
+		m.err = ""
+		m.note = "FoundryAI can't suggest a priority right now. Pick one with left/right, switch row with up/down, then enter."
+		m.override = true
+		m.overrideRow = 0
+		m.priIdx = 2
+		m.catIdx = indexOf(model.Categories, "other")
+		return m, nil
+	}
 	if msg.err != nil {
 		m.err = msg.err.Error()
 		return m, nil
@@ -680,6 +691,8 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	m.detail = it
 	m.draft = ""
 	m.draftScroll = 0
+	m.note = ""
+	m.err = ""
 	m.push(scrSolve)
 	m.loading = true
 	m.loadMsg = "Drafting a reply..."
@@ -699,11 +712,20 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.loading = false
+	m.detail = msg.item
+	if errors.Is(msg.err, model.ErrAgentChat) {
+		m.err = ""
+		m.note = "FoundryAI can't draft replies from this connection right now. They're fixing it. Edit this reply, then press y to send."
+		m.draft = msg.text
+		if strings.TrimSpace(m.draft) == "" {
+			m.draft = "Hi,\n\n"
+		}
+		return m, nil
+	}
 	if msg.err != nil {
 		m.err = msg.err.Error()
 		return m, nil
 	}
-	m.detail = msg.item
 	m.draft = msg.text
 	return m, nil
 }

@@ -108,14 +108,16 @@ func TestHelpBarsFit(t *testing.T) {
 }
 
 type fakeAPI struct {
-	items  []model.Item
-	sug    model.Suggestion
-	draft  string
-	sent   []string
-	status []statusCall
-	saved  []model.Suggestion
-	token  string
-	doctor string
+	items    []model.Item
+	sug      model.Suggestion
+	sugErr   error
+	draft    string
+	draftErr error
+	sent     []string
+	status   []statusCall
+	saved    []model.Suggestion
+	token    string
+	doctor   string
 }
 
 type statusCall struct {
@@ -136,13 +138,21 @@ func (f *fakeAPI) Get(_ context.Context, id string) (model.Item, error) {
 	return model.Item{}, errors.New("missing")
 }
 func (f *fakeAPI) Suggest(context.Context, model.Item) (model.Suggestion, error) {
+	if f.sugErr != nil {
+		return model.Suggestion{}, f.sugErr
+	}
 	return f.sug, nil
 }
 func (f *fakeAPI) SaveTriage(_ context.Context, _ string, sug model.Suggestion) error {
 	f.saved = append(f.saved, sug)
 	return nil
 }
-func (f *fakeAPI) Draft(context.Context, model.Item) (string, error) { return f.draft, nil }
+func (f *fakeAPI) Draft(context.Context, model.Item) (string, error) {
+	if f.draftErr != nil {
+		return f.draft, f.draftErr
+	}
+	return f.draft, nil
+}
 func (f *fakeAPI) Send(_ context.Context, it model.Item, body string) error {
 	f.sent = append(f.sent, it.ID+"\n"+body)
 	return nil
@@ -364,6 +374,28 @@ func TestConnectWarningShowsURL(t *testing.T) {
 	}
 	if !strings.Contains(view, option("source all")) && !strings.Contains(stripANSI(view), "source all") {
 		t.Fatal("filters are not marked")
+	}
+}
+
+func TestAgentChatDownStillEdits(t *testing.T) {
+	f := &fakeAPI{
+		items:    sampleItems()[:1],
+		draft:    "Hi Ada,\n\n",
+		draftErr: model.ErrAgentChat,
+		sugErr:   model.ErrAgentChat,
+	}
+	m := newSess(t, f)
+	m = press(t, m, "1", "s")
+	view := m.View()
+	if strings.Contains(view, "docker_max_total_sandboxes") || strings.Contains(view, "502") {
+		t.Fatalf("raw agent error leaked\n%s", view)
+	}
+	if !strings.Contains(view, "Hi Ada") || !strings.Contains(view, "can't draft") {
+		t.Fatalf("starter missing\n%s", view)
+	}
+	m = press(t, m, "esc", "t")
+	if !strings.Contains(m.View(), "priority") {
+		t.Fatalf("manual triage missing\n%s", m.View())
 	}
 }
 

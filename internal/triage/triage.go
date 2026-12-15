@@ -35,6 +35,18 @@ body:
 	return Parse(raw)
 }
 
+// Starter is a reply the user can edit when FoundryAI cannot draft one.
+func Starter(it model.Item) string {
+	name := strings.TrimSpace(it.Requester)
+	if i := strings.IndexByte(name, ' '); i > 0 {
+		name = name[:i]
+	}
+	if name == "" || strings.EqualFold(name, "unknown") {
+		name = "there"
+	}
+	return "Hi " + name + ",\n\n"
+}
+
 // Draft asks for a reply Eddy can edit before it is sent.
 func Draft(ctx context.Context, ai Completer, it model.Item) (string, error) {
 	var thread strings.Builder
