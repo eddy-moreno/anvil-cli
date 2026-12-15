@@ -206,18 +206,41 @@ func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string,
 		items = nil
 		warns = nil
 		srcs := a.adapters(c)
-		ok := 0
-		for _, s := range srcs {
-			got, err := s.List(ctx)
-			if err != nil {
-				if sessionRejected(err) {
-					return err
+		type one struct {
+			items []model.Item
+			warn  string
+			fatal error
+		}
+		out := make([]one, len(srcs))
+		var wg sync.WaitGroup
+		for i, s := range srcs {
+			wg.Add(1)
+			go func(i int, s sources.Source) {
+				defer wg.Done()
+				got, err := s.List(ctx)
+				if err != nil {
+					if sessionRejected(err) {
+						out[i].fatal = err
+						return
+					}
+					out[i].warn = connect.Format(s.Name(), err)
+					return
 				}
-				warns = append(warns, connect.Format(s.Name(), err))
+				out[i].items = got
+			}(i, s)
+		}
+		wg.Wait()
+		ok := 0
+		for _, part := range out {
+			if part.fatal != nil {
+				return part.fatal
+			}
+			if part.warn != "" {
+				warns = append(warns, part.warn)
 				continue
 			}
 			ok++
-			for _, it := range got {
+			for _, it := range part.items {
 				it.SourceStatus = it.Status
 				a.Store.Apply(&it)
 				if f.Match(it) {

@@ -110,15 +110,19 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 }
 
 func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
+	if it, err := s.fetchMessage(ctx, nativeID); err == nil && (it.NativeID == nativeID || it.ThreadRef == nativeID || hasMessage(it.MessageIDs, nativeID)) {
+		return it, nil
+	}
 	items, err := s.List(ctx)
-	if err == nil {
-		for _, it := range items {
-			if it.NativeID == nativeID || it.ThreadRef == nativeID || hasMessage(it.MessageIDs, nativeID) {
-				return it, nil
-			}
+	if err != nil {
+		return model.Item{}, err
+	}
+	for _, it := range items {
+		if it.NativeID == nativeID || it.ThreadRef == nativeID || hasMessage(it.MessageIDs, nativeID) {
+			return it, nil
 		}
 	}
-	return s.fetchMessage(ctx, nativeID)
+	return model.Item{}, fmt.Errorf("gmail: thread %s was not found", nativeID)
 }
 
 func (s *Source) fetchMessage(ctx context.Context, nativeID string) (model.Item, error) {

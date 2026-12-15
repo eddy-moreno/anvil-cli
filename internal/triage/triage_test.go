@@ -7,6 +7,21 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
 
+func TestQuick(t *testing.T) {
+	vpn := Quick(model.Item{Title: "VPN access", Body: "Please enable VPN"})
+	if vpn.Priority != "P2" || vpn.Category != "access" {
+		t.Fatalf("%+v", vpn)
+	}
+	down := Quick(model.Item{Title: "Network is down"})
+	if down.Priority != "P1" || down.Category != "network" {
+		t.Fatalf("%+v", down)
+	}
+	laptop := Quick(model.Item{Title: "New laptop"})
+	if laptop.Category != "hardware" || laptop.Priority != "P3" {
+		t.Fatalf("%+v", laptop)
+	}
+}
+
 func TestIsStarter(t *testing.T) {
 	it := model.Item{Requester: "Bob", Title: "VPN"}
 	if !IsStarter(it, "") || !IsStarter(it, "Hi Bob,") || !IsStarter(it, Starter(it)) {

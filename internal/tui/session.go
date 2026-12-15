@@ -14,6 +14,7 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/editor"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/sources"
+	"github.com/eddy-moreno/anvil-cli/internal/triage"
 )
 
 type screen int
@@ -77,6 +78,8 @@ type Model struct {
 	catIdx      int
 
 	draft       string
+	draftEdited bool
+	readyDraft  string
 	draftScroll int
 
 	statusPick model.Status
@@ -167,16 +170,12 @@ type detailMsg struct {
 	item model.Item
 	err  error
 }
-type suggestMsg struct {
-	gen int
-	s   model.Suggestion
-	err error
-}
 type savedMsg struct {
-	gen int
-	id  string
-	sug model.Suggestion
-	err error
+	gen  int
+	id   string
+	sug  model.Suggestion
+	err  error
+	stay bool
 }
 type draftMsg struct {
 	gen  int
@@ -223,8 +222,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onList(msg)
 	case detailMsg:
 		return m.onDetail(msg)
-	case suggestMsg:
-		return m.onSuggest(msg)
 	case savedMsg:
 		return m.onSaved(msg)
 	case draftMsg:
@@ -329,18 +326,47 @@ func (m *Model) homeKey(k string) (tea.Model, tea.Cmd) {
 
 func (m *Model) openList(msg string) (tea.Model, tea.Cmd) {
 	m.push(scrList)
+	m.err = ""
+	if len(m.items) > 0 {
+		m.loading = false
+		m.note = "Refreshing..."
+		return m, m.loadCmd(scrList)
+	}
 	m.loading = true
 	m.loadMsg = msg
-	m.err = ""
 	return m, m.loadCmd(scrList)
 }
 
 func (m *Model) openTriageQueue() (tea.Model, tea.Cmd) {
+	if len(m.items) > 0 {
+		return m.startTriage(untriaged(m.items))
+	}
 	m.push(scrTriage)
 	m.loading = true
 	m.loadMsg = "Loading requests..."
 	m.err = ""
 	return m, m.loadCmd(scrTriage)
+}
+
+func (m *Model) startTriage(queue []model.Item) (tea.Model, tea.Cmd) {
+	m.queue = queue
+	m.qpos = 0
+	m.override = false
+	m.err = ""
+	if len(queue) == 0 {
+		m.note = "Nothing needs triage."
+		if m.screen == scrTriage {
+			m.pop()
+		}
+		return m, nil
+	}
+	m.suggestion = triage.Quick(queue[0])
+	m.note = "From the title. a accepts, o changes it."
+	m.loading = false
+	if m.screen != scrTriage {
+		m.push(scrTriage)
+	}
+	return m, nil
 }
 
 func (m *Model) openDoctor() (tea.Model, tea.Cmd) {
@@ -376,22 +402,31 @@ func (m *Model) onList(msg listMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	keep := ""
+	if len(m.items) > 0 {
+		if it, ok := m.selected(); ok {
+			keep = it.ID
+		}
+	}
 	m.items = msg.items
 	m.warnings = msg.warnings
-	m.cursor, m.top = 0, 0
-	if msg.dest == scrTriage {
-		m.queue = untriaged(msg.items)
-		m.qpos = 0
-		m.override = false
-		if len(m.queue) == 0 {
-			m.note = "Nothing needs triage."
-			m.pop()
-			return m, nil
+	if keep == "" {
+		m.cursor, m.top = 0, 0
+	} else {
+		m.cursor = 0
+		for i, it := range m.visible() {
+			if it.ID == keep {
+				m.cursor = i
+				break
+			}
 		}
-		m.screen = scrTriage
-		m.loading = true
-		m.loadMsg = "Asking FoundryAI..."
-		return m, m.suggestCmd(m.queue[0])
+		m.pivot()
+	}
+	if msg.dest == scrTriage {
+		return m.startTriage(untriaged(msg.items))
+	}
+	if m.note == "Refreshing..." {
+		m.note = ""
 	}
 	return m, nil
 }
@@ -413,6 +448,10 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "pgdown":
 		m.cursor += m.page()
 		m.pivot()
+	case "1", "2", "3", "4":
+		return m.assignQuick(k)
+	case "c":
+		return m.cycleCategory()
 	case "enter":
 		it, ok := m.selected()
 		if !ok {
@@ -539,47 +578,65 @@ func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) assignQuick(pri string) (tea.Model, tea.Cmd) {
+	it, ok := m.selected()
+	if !ok {
+		return m, nil
+	}
+	sug := triage.Quick(it)
+	sug.Priority = "P" + pri
+	sug.Reason = "set from the list"
+	if it.Category != "" {
+		sug.Category = it.Category
+	}
+	sug = model.NormalizeSuggestion(sug)
+	m.note = sug.Priority + "  " + sug.Category
+	m.applyShown(it.ID, sug)
+	return m, m.saveCmd(it.ID, sug, true)
+}
+
+func (m *Model) cycleCategory() (tea.Model, tea.Cmd) {
+	it, ok := m.selected()
+	if !ok {
+		return m, nil
+	}
+	cur := indexOf(model.Categories, it.Category)
+	if it.Category == "" {
+		cur = -1
+	}
+	next := model.Categories[(cur+1)%len(model.Categories)]
+	pri := it.Priority
+	if pri == "" {
+		pri = triage.Quick(it).Priority
+	}
+	sug := model.NormalizeSuggestion(model.Suggestion{Priority: pri, Category: next, Reason: "set from the list"})
+	m.note = sug.Priority + "  " + sug.Category
+	m.applyShown(it.ID, sug)
+	return m, m.saveCmd(it.ID, sug, true)
+}
+
+func (m *Model) applyShown(id string, sug model.Suggestion) {
+	for i := range m.items {
+		if m.items[i].ID == id {
+			m.items[i].Priority = sug.Priority
+			m.items[i].Category = sug.Category
+		}
+	}
+	if m.detail.ID == id {
+		m.detail.Priority = sug.Priority
+		m.detail.Category = sug.Category
+	}
+}
+
 func (m *Model) openTriage(it model.Item) (tea.Model, tea.Cmd) {
 	m.queue = []model.Item{it}
 	m.qpos = 0
 	m.override = false
-	m.suggestion = model.Suggestion{}
-	m.note = ""
+	m.suggestion = triage.Quick(it)
+	m.note = "From the title. a accepts, o changes it."
 	m.err = ""
-	m.push(scrTriage)
-	m.loading = true
-	m.loadMsg = "Asking FoundryAI..."
-	return m, m.suggestCmd(it)
-}
-
-func (m *Model) suggestCmd(it model.Item) tea.Cmd {
-	gen := m.bump()
-	return func() tea.Msg {
-		s, err := m.api.Suggest(context.Background(), it)
-		return suggestMsg{gen: gen, s: s, err: err}
-	}
-}
-
-func (m *Model) onSuggest(msg suggestMsg) (tea.Model, tea.Cmd) {
-	if msg.gen != m.gen {
-		return m, nil
-	}
 	m.loading = false
-	if errors.Is(msg.err, model.ErrAgentChat) {
-		m.err = ""
-		m.note = "FoundryAI can't suggest a priority right now. Pick one with left/right, switch row with up/down, then enter."
-		m.override = true
-		m.overrideRow = 0
-		m.priIdx = 2
-		m.catIdx = indexOf(model.Categories, "other")
-		return m, nil
-	}
-	if msg.err != nil {
-		m.err = msg.err.Error()
-		return m, nil
-	}
-	m.suggestion = msg.s
-	m.override = false
+	m.push(scrTriage)
 	return m, nil
 }
 
@@ -595,7 +652,7 @@ func (m *Model) triageKey(k string) (tea.Model, tea.Cmd) {
 	}
 	switch k {
 	case "a":
-		return m, m.saveCmd(m.suggestion)
+		return m, m.saveCmd(m.queue[m.qpos].ID, m.suggestion, false)
 	case "o":
 		m.override = true
 		m.overrideRow = 0
@@ -624,7 +681,7 @@ func (m *Model) overrideKey(k string) (tea.Model, tea.Cmd) {
 			Reason:   "override",
 		}
 		m.override = false
-		return m, m.saveCmd(s)
+		return m, m.saveCmd(m.queue[m.qpos].ID, s, false)
 	case "esc":
 		m.override = false
 	}
@@ -639,13 +696,12 @@ func (m *Model) nudgeOverride(dir int) {
 	m.catIdx = wrap(m.catIdx+dir, len(model.Categories))
 }
 
-func (m *Model) saveCmd(s model.Suggestion) tea.Cmd {
+func (m *Model) saveCmd(id string, s model.Suggestion, stay bool) tea.Cmd {
 	gen := m.bump()
-	id := m.queue[m.qpos].ID
 	sug := s
 	return func() tea.Msg {
 		err := m.api.SaveTriage(context.Background(), id, sug)
-		return savedMsg{gen: gen, id: id, sug: sug, err: err}
+		return savedMsg{gen: gen, id: id, sug: sug, err: err, stay: stay}
 	}
 }
 
@@ -657,6 +713,9 @@ func (m *Model) onSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		if errors.Is(msg.err, model.ErrDryRun) {
 			m.note = "dry-run: suggestion was not saved"
+			if msg.stay {
+				return m, nil
+			}
 			return m.afterDecision()
 		}
 		m.err = msg.err.Error()
@@ -672,7 +731,10 @@ func (m *Model) onSaved(msg savedMsg) (tea.Model, tea.Cmd) {
 		m.detail.Priority = msg.sug.Priority
 		m.detail.Category = msg.sug.Category
 	}
-	m.note = "Saved."
+	m.note = "Saved " + msg.sug.Priority + " " + msg.sug.Category + "."
+	if msg.stay {
+		return m, nil
+	}
 	return m.afterDecision()
 }
 
@@ -687,10 +749,10 @@ func (m *Model) afterDecision() (tea.Model, tea.Cmd) {
 		m.pop()
 		return m, nil
 	}
-	m.loading = true
-	m.loadMsg = "Asking FoundryAI..."
-	m.suggestion = model.Suggestion{}
-	return m, m.suggestCmd(m.queue[m.qpos])
+	m.loading = false
+	m.suggestion = triage.Quick(m.queue[m.qpos])
+	m.note = "From the title. a accepts, o changes it."
+	return m, nil
 }
 
 // mergeDetail keeps the list copy's thread and space when a reload omits
@@ -739,13 +801,13 @@ func mergeDetail(list, got model.Item) model.Item {
 
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	m.detail = it
-	m.draft = ""
+	m.draft = triage.Starter(it)
+	m.draftEdited = false
 	m.draftScroll = 0
-	m.note = ""
+	m.note = "Drafting from the task. You can edit now."
 	m.err = ""
+	m.loading = false
 	m.push(scrSolve)
-	m.loading = true
-	m.loadMsg = "Drafting a reply with Cursor..."
 	gen := m.bump()
 	return m, func() tea.Msg {
 		full := it
@@ -758,7 +820,7 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
-	if msg.gen != m.gen {
+	if msg.gen != m.gen || m.screen != scrSolve {
 		return m, nil
 	}
 	m.loading = false
@@ -770,9 +832,11 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note = "Automatic draft isn't available. The greeting below is the reply. Press e to write it, then y to send."
 		}
-		m.draft = msg.text
-		if strings.TrimSpace(m.draft) == "" {
-			m.draft = "Hi,\n\n"
+		if !m.draftEdited {
+			m.draft = msg.text
+			if strings.TrimSpace(m.draft) == "" {
+				m.draft = "Hi,\n\n"
+			}
 		}
 		return m, nil
 	}
@@ -780,7 +844,13 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 		m.err = msg.err.Error()
 		return m, nil
 	}
+	if m.draftEdited {
+		m.note = "A draft is ready. Press d to use it."
+		m.readyDraft = msg.text
+		return m, nil
+	}
 	m.draft = msg.text
+	m.note = ""
 	return m, nil
 }
 
@@ -792,6 +862,14 @@ func (m *Model) solveKey(k string) (tea.Model, tea.Cmd) {
 		}
 	case "down", "j":
 		m.draftScroll++
+	case "d":
+		if strings.TrimSpace(m.readyDraft) == "" {
+			return m, nil
+		}
+		m.draft = m.readyDraft
+		m.readyDraft = ""
+		m.draftEdited = false
+		m.note = ""
 	case "e":
 		path, err := editor.WriteDraft(m.draft)
 		if err != nil {
@@ -848,6 +926,7 @@ func (m *Model) onEdited(msg editedMsg) (tea.Model, tea.Cmd) {
 		if msg.err == nil {
 			if body, err := editor.ReadDraft(msg.path); err == nil {
 				m.draft = body
+				m.draftEdited = true
 			} else {
 				m.err = err.Error()
 			}

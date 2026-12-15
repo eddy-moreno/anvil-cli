@@ -15,6 +15,50 @@ type Completer interface {
 	Complete(ctx context.Context, prompt string) (string, error)
 }
 
+// Quick picks a priority and category from the title and body. It does not
+// call FoundryAI, so the list can prioritise while the sources are still loading.
+func Quick(it model.Item) model.Suggestion {
+	text := strings.ToLower(it.Title + "\n" + it.Body)
+	pri := "P3"
+	switch {
+	case hasAny(text, "outage", "down", "urgent", "asap", "blocked", "today", "p1"):
+		pri = "P1"
+	case hasAny(text, "vpn", "password", "locked", "login", "access", "this week", "p2"):
+		pri = "P2"
+	case hasAny(text, "whenever", "nice to have", "fyi", "no rush", "p4"):
+		pri = "P4"
+	}
+	cat := "other"
+	switch {
+	case hasAny(text, "laptop", "monitor", "keyboard", "hardware", "badge", "phone"):
+		cat = "hardware"
+	case hasAny(text, "vpn", "password", "login", "access", "permission", "account"):
+		cat = "access"
+	case hasAny(text, "install", "software", "slack", "zoom", "license"):
+		cat = "software/install"
+	case hasAny(text, "wifi", "network", "dns", "ethernet"):
+		cat = "network"
+	case hasAny(text, "onboarding", "new hire", "start date"):
+		cat = "onboarding"
+	case hasAny(text, "chatgpt", "cursor", "copilot", " ai ", "foundry"):
+		cat = "AI tooling"
+	}
+	return model.NormalizeSuggestion(model.Suggestion{
+		Priority: pri,
+		Category: cat,
+		Reason:   "from the title",
+	})
+}
+
+func hasAny(text string, words ...string) bool {
+	for _, w := range words {
+		if strings.Contains(text, w) {
+			return true
+		}
+	}
+	return false
+}
+
 // Suggest asks for a priority and category. The model must answer with JSON.
 func Suggest(ctx context.Context, ai Completer, it model.Item) (model.Suggestion, error) {
 	prompt := fmt.Sprintf(`You triage an IT operations request for Eddy Moreno at Groupon.

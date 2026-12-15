@@ -16,8 +16,10 @@ home
 list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
+  1-4 set priority    c cycles category and saves it
   t triage         s solve          u status
   r refresh        esc back         q quit
+  the list stays up while a refresh runs
 
 request
   up/down scroll the thread
@@ -125,7 +127,7 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "up/down  enter open  / filter  t triage  s solve  u status  esc back  q quit"
+			s = "1-4 priority  c category  s solve  t triage  enter open  esc back  q quit"
 		}
 	case scrDetail:
 		s = "up/down scroll  t triage  s solve  u status  esc back  q quit"

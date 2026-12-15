@@ -84,6 +84,19 @@ func TestHomeSnapshot(t *testing.T) {
 	}
 }
 
+func TestListPriorityIsImmediate(t *testing.T) {
+	f := &fakeAPI{items: sampleItems()}
+	m := newSess(t, f)
+	m = press(t, m, "1", "1")
+	if len(f.saved) != 1 || f.saved[0].Priority != "P1" || f.saved[0].Category != "access" {
+		t.Fatalf("saved %#v", f.saved)
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "P1") || m.screen != scrList {
+		t.Fatalf("left the list\n%s", view)
+	}
+}
+
 func TestWideListShowsTitleAndBody(t *testing.T) {
 	items := sampleItems()
 	items[0].Title = "Madrid, Spain office badge request for Eddy"
@@ -360,7 +373,7 @@ func TestOverrideAndEdit(t *testing.T) {
 		}
 	}
 	m = press(t, m, "1", "t", "o", "left", "enter")
-	if len(f.saved) != 1 || f.saved[0].Priority != "P3" || f.saved[0].Reason != "override" {
+	if len(f.saved) != 1 || f.saved[0].Priority != "P1" || f.saved[0].Reason != "override" {
 		t.Fatalf("override %#v", f.saved)
 	}
 	m = press(t, m, "1", "s", "e", "y")
@@ -424,7 +437,7 @@ func TestAgentChatDownStillEdits(t *testing.T) {
 		t.Fatalf("starter missing\n%s", view)
 	}
 	m = press(t, m, "esc", "t")
-	if !strings.Contains(m.View(), "priority") {
+	if !strings.Contains(m.View(), "suggested") {
 		t.Fatalf("manual triage missing\n%s", m.View())
 	}
 }
