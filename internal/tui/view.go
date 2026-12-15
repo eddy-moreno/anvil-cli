@@ -57,7 +57,7 @@ func (m *Model) View() string {
 	} else {
 		switch m.screen {
 		case scrHome:
-			b.WriteString(HomeScreen())
+			b.WriteString(m.viewHome())
 			b.WriteByte('\n')
 		case scrList:
 			b.WriteString(m.viewList())
@@ -106,6 +106,28 @@ func (m *Model) paintedBlock(text string, paint func(string) string) string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func (m *Model) viewHome() string {
+	var b strings.Builder
+	lines := strings.Split(HomeScreen(), "\n")
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(centerLine(line, m.cols()))
+	}
+	return b.String()
+}
+
+// centerLine pads a home-screen row so the anvil sits in the middle of the
+// window. Colour codes are not counted as columns.
+func centerLine(line string, width int) string {
+	n := runeLen(stripANSI(line))
+	if width <= n || strings.TrimSpace(stripANSI(line)) == "" {
+		return line
+	}
+	return strings.Repeat(" ", (width-n)/2) + line
 }
 
 func (m *Model) cols() int {

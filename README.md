@@ -192,7 +192,7 @@ This environment can reach FAI's documentation and `whoami` (credential `stack_p
 
 **Replies.** `anvil solve` sends the task text to the Cursor CLI and asks for the reply. The command is `agent --print --output-format text --trust`, run in a temporary directory so it does not read or edit a project. The task is in the prompt. anvil removes `ANVIL_FAI_TOKEN` from that process. Nothing is sent until the `y/N` confirmation, and the send still goes through FoundryAI. If the CLI is missing, not logged in, or asks for the task again, anvil leaves a greeting you can finish by hand.
 
-Set `draft_with` to `fai`, or `ANVIL_DRAFT=fai`, to draft with FoundryAI `agent_ask` instead. That call uses `prompt`, `timeout_s`, and an empty slug (the default agent). If it comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. The sandbox pool on this connection is capped (`docker_max_total_sandboxes`, 20 of 20), so a new chat is often refused. anvil stops calling it after the first failure of that kind.
+Set `draft_with` to `fai`, or `ANVIL_DRAFT=fai`, to draft with FoundryAI `agent_ask` instead. That call uses `prompt`, `timeout_s`, and an empty slug (the default agent). If it comes back with `job_id` and no `answer`, anvil polls `agent_job_get`. The server keeps at most 20 chat sandboxes, shared by everyone. A finished run still holds its sandbox for about a minute, and a call is refused when all 20 are busy. anvil retries that `docker_max_total_sandboxes` error five times, waiting 10, 20, 40, then 80 seconds. Other failures are not retried. Priority suggestions in the app are local and do not call `agent_ask`.
 
 **Priority.** Triage still asks FoundryAI. When that call fails, pick the priority and category by hand.
 

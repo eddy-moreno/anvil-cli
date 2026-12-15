@@ -27,13 +27,25 @@ func AgentChatDown(err error) bool {
 	if strings.Contains(s, "agent job has no answer yet") {
 		return true
 	}
-	if strings.Contains(s, "docker_max_total_sandboxes") || strings.Contains(s, "refusing to spawn") || strings.Contains(s, "job_failed") {
+	if SandboxBusy(err) || strings.Contains(s, "refusing to spawn") || strings.Contains(s, "job_failed") {
 		return true
 	}
 	if strings.Contains(s, "bad gateway") || strings.Contains(s, "service unavailable") || strings.Contains(s, "gateway timeout") || strings.Contains(s, "internal server error") {
 		return true
 	}
 	return http5xx.MatchString(s)
+}
+
+// SandboxBusy is the FoundryAI pool cap. The server keeps at most 20 chat
+// sandboxes. A finished run still occupies one for about a minute, and a call
+// is refused when every slot is running or none of the paused ones can be
+// freed. That 502 is intermittent: the same call a few seconds later can work.
+// Retry only this error. Other failures are not the pool.
+func SandboxBusy(err error) bool {
+	if err == nil {
+		return false
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "docker_max_total_sandboxes")
 }
 
 // Completer asks a FoundryAI agent tool for text. agent_ask is the default.
@@ -48,6 +60,11 @@ type Completer struct {
 	PollWait time.Duration
 	// Polls is how many times to read the job. Zero means 4.
 	Polls int
+	// SandboxWait is the first pause when the sandbox pool is full.
+	// Zero means 10 seconds, then 20, 40, and 80.
+	SandboxWait time.Duration
+	// SandboxTries is how many times to call agent_ask. Zero means 5.
+	SandboxTries int
 }
 
 // Complete sends prompt and returns the agent's answer.
@@ -67,6 +84,48 @@ func (c Completer) Complete(ctx context.Context, prompt string) (string, error) 
 	if timeout <= 0 {
 		timeout = 120
 	}
+	tries := c.SandboxTries
+	if tries <= 0 {
+		tries = 5
+	}
+	wait := c.SandboxWait
+	if wait <= 0 {
+		wait = 10 * time.Second
+	}
+	// The pauses are 10+20+40+80 seconds. The deadline has to cover them
+	// plus one agent run.
+	budget := time.Duration(timeout)*time.Second + 160*time.Second
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
+
+	var last error
+	for attempt := 0; attempt < tries; attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(wait)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return "", ctx.Err()
+			case <-timer.C:
+			}
+			wait *= 2
+		}
+		text, err := c.once(ctx, tool, arg, timeout, prompt)
+		if err == nil {
+			return text, nil
+		}
+		last = err
+		if !SandboxBusy(err) {
+			return "", err
+		}
+	}
+	if last == nil {
+		last = errors.New("AI tool returned no answer")
+	}
+	return "", last
+}
+
+func (c Completer) once(ctx context.Context, tool, arg string, timeout int, prompt string) (string, error) {
 	args := map[string]any{arg: prompt}
 	if tool == "agent_ask" {
 		args["timeout_s"] = timeout
@@ -74,8 +133,6 @@ func (c Completer) Complete(ctx context.Context, prompt string) (string, error) 
 			args["slug"] = c.Slug
 		}
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(timeout+30)*time.Second)
-	defer cancel()
 	raw, err := c.Client.Call(ctx, tool, args)
 	if err != nil {
 		return "", err

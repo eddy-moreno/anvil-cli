@@ -28,6 +28,11 @@ func TestHomeSnapshot(t *testing.T) {
 	if !strings.Contains(got, option("[1] list")) || !strings.Contains(got, option("[q] quit")) {
 		t.Fatal("home choices are not marked as options")
 	}
+	art := strings.Split(HomeArt(), "\n")[0]
+	pad := strings.Repeat(" ", (80-runeLen(art))/2)
+	if !strings.Contains(got, pad+art) {
+		t.Fatal("anvil is not centered in the window")
+	}
 	for _, line := range strings.Split(HomeArt(), "\n") {
 		if strings.Contains(line, "\x1b") {
 			t.Fatal("anvil art must stay unstyled")

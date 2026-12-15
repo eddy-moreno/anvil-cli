@@ -36,6 +36,56 @@ func TestAgentChatDown(t *testing.T) {
 	}
 }
 
+func TestSandboxBusyRetries(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := NewMock(token)
+	defer mock.Close()
+	n := 0
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		if name != "agent_ask" {
+			return nil, errors.New(name)
+		}
+		n++
+		if n < 3 {
+			return nil, errors.New(`502 Bad Gateway - {"code":"job_failed","message":"docker_max_total_sandboxes reached (20/20) - refusing to spawn chat sandbox"}`)
+		}
+		return map[string]any{"answer": "VPN is enabled."}, nil
+	}
+	c, err := Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := (Completer{Client: c, SandboxWait: time.Millisecond, SandboxTries: 5, TimeoutS: 5}).Complete(context.Background(), "draft")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "VPN is enabled." || n != 3 {
+		t.Fatalf("got %q calls %d", got, n)
+	}
+}
+
+func TestSandboxBusyDoesNotRetryOtherFailures(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := NewMock(token)
+	defer mock.Close()
+	n := 0
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		n++
+		return nil, errors.New("502 job_failed: chat_disabled")
+	}
+	c, err := Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = (Completer{Client: c, SandboxWait: time.Millisecond, SandboxTries: 5, TimeoutS: 5}).Complete(context.Background(), "draft")
+	if err == nil || n != 1 {
+		t.Fatalf("err %v calls %d", err, n)
+	}
+	if SandboxBusy(err) {
+		t.Fatal("unrelated 502 was treated as a full sandbox pool")
+	}
+}
+
 func TestAnswerOfIgnoresRawJSON(t *testing.T) {
 	answer, job := answerOf(json.RawMessage(`{"status":"pending","echo":1}`))
 	if answer != "" || job != "" {
