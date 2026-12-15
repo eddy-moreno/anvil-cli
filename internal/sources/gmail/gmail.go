@@ -1,10 +1,10 @@
 // Package gmail adapts FoundryAI's Gmail tools.
 //
-// The tool names default to the ones Eddy listed (list_messages, get_message,
-// gmail_send_message, update_message_labels). label_message is recognized by
-// doctor and is not called: its argument shape was not available here.
-// Argument names below are assumptions, documented in the README, and can be
-// retargeted by changing tool names in config when tools/list says so.
+// Listing uses search_threads (query, pageSize). list_messages is Google Chat
+// and requires a conversation id, so it is not the inbox. Reading one message
+// uses get_message (messageId, messageFormat). Sending uses gmail_send_message
+// with to as a list of addresses and replyThreadId. Labels use
+// update_message_labels.
 package gmail
 
 import (
@@ -53,18 +53,19 @@ func MapLabels(labels []string) model.Status {
 func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 	max := config.Limit(s.Cfg.MaxResults, 20, 50)
 	raw, err := s.Client.Call(ctx, s.Names.GmailList, map[string]any{
-		"query":      s.Cfg.Query,
-		"maxResults": max,
+		"query":    s.Cfg.Query,
+		"pageSize": max,
+		"view":     "THREAD_VIEW_MINIMAL",
 	})
 	if err != nil {
 		return nil, err
 	}
-	msgs, _, err := coerce.Items(raw, "messages", "emails", "threads")
+	rows, _, err := coerce.Items(raw, "threads", "messages", "emails")
 	if err != nil {
 		return nil, err
 	}
 	var out []model.Item
-	for _, e := range msgs {
+	for _, e := range rows {
 		m := coerce.Map(e)
 		if m == nil {
 			continue
@@ -72,7 +73,30 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 		if len(out) >= max {
 			break
 		}
-		if coerce.String(header(m, "Subject")) == "" && coerce.String(m["snippet"]) == "" && coerce.String(m["subject"]) == "" {
+		if msgs, ok := m["messages"].([]any); ok && len(msgs) > 0 {
+			it := messageItem(coerce.Map(msgs[len(msgs)-1]))
+			if tid := coerce.String(m["id"]); tid != "" && it.ThreadRef == "" {
+				it.ThreadRef = tid
+			}
+			if it.URL == "" {
+				it.URL = coerce.String(m["viewUrl"])
+			}
+			var notes []model.Note
+			for _, rawMsg := range msgs {
+				if mm := coerce.Map(rawMsg); mm != nil {
+					notes = append(notes, noteFrom(mm))
+				}
+			}
+			it.Thread = notes
+			if it.NativeID != "" {
+				out = append(out, it)
+			}
+			continue
+		}
+		if messageID(m) == "" && coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" {
+			continue
+		}
+		if coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" && header(m, "Subject") == "" {
 			id := messageID(m)
 			if id == "" {
 				continue
@@ -91,8 +115,8 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 
 func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.GmailGet, map[string]any{
-		"messageId": nativeID,
-		"format":    "full",
+		"messageId":     nativeID,
+		"messageFormat": "PLAIN_TEXT",
 	})
 	if err != nil {
 		return model.Item{}, err
@@ -135,12 +159,12 @@ func (s *Source) Reply(ctx context.Context, item model.Item, body string) error 
 		subject = "Re: " + subject
 	}
 	args := map[string]any{
-		"to":      item.ReplyTo,
+		"to":      []string{item.ReplyTo},
 		"subject": subject,
 		"body":    body,
 	}
 	if item.ThreadRef != "" {
-		args["threadId"] = item.ThreadRef
+		args["replyThreadId"] = item.ThreadRef
 	}
 	_, err := s.Client.Call(ctx, s.Names.GmailSend, args)
 	return err
@@ -176,15 +200,22 @@ func messageItem(m map[string]any) model.Item {
 	if subject == "" {
 		subject = header(m, "Subject")
 	}
-	from := coerce.String(m["from"])
-	if from == "" {
-		from = header(m, "From")
+	who, email := party(m["sender"])
+	if email == "" && who == "" {
+		from := coerce.String(m["from"])
+		if from == "" {
+			from = header(m, "From")
+		}
+		who, email = coerce.DisplayName(from), coerce.Email(from)
 	}
 	labels := coerce.Strings(m["labelIds"])
 	if len(labels) == 0 {
 		labels = coerce.Strings(m["labels"])
 	}
-	body := bodyText(m)
+	body := coerce.String(m["plaintextBody"])
+	if body == "" {
+		body = bodyText(m)
+	}
 	if body == "" {
 		body = coerce.String(m["snippet"])
 	}
@@ -195,10 +226,13 @@ func messageItem(m map[string]any) model.Item {
 	if when.IsZero() {
 		when = coerce.Time(header(m, "Date"))
 	}
-	who := coerce.DisplayName(from)
+	if who == "" {
+		who = email
+	}
 	if who == "" {
 		who = "unknown"
 	}
+	url := coerce.String(m["viewUrl"])
 	return model.Item{
 		ID:           model.ID("gmail", id),
 		Source:       "gmail",
@@ -209,10 +243,27 @@ func messageItem(m map[string]any) model.Item {
 		Status:       MapLabels(labels),
 		NativeStatus: strings.Join(labels, ","),
 		Body:         body,
-		ReplyTo:      coerce.Email(from),
+		URL:          url,
+		ReplyTo:      email,
 		ThreadRef:    thread,
 		Subject:      subject,
 	}
+}
+
+func party(v any) (name, email string) {
+	if m := coerce.Map(v); m != nil {
+		name = coerce.String(m["displayName"])
+		if name == "" {
+			name = coerce.String(m["name"])
+		}
+		email = coerce.String(m["email"])
+		if email == "" {
+			email = coerce.String(m["address"])
+		}
+		return name, email
+	}
+	s := coerce.String(v)
+	return coerce.DisplayName(s), coerce.Email(s)
 }
 
 func messageID(m map[string]any) string {

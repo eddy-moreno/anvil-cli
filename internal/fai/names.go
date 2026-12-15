@@ -52,7 +52,7 @@ func DefaultNames() Names {
 		AsanaSearch:    "search_tasks",
 		AsanaUpdate:    "update_tasks",
 		AsanaComment:   "add_comment",
-		GmailList:      "list_messages",
+		GmailList:      "search_threads",
 		GmailGet:       "get_message",
 		GmailLabel:     "label_message",
 		GmailLabels:    "update_message_labels",

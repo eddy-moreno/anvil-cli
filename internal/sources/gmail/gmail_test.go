@@ -27,18 +27,20 @@ func TestListFetchSendArchive(t *testing.T) {
 	defer mock.Close()
 	mock.Handle = func(name string, args map[string]any) (any, error) {
 		switch name {
-		case "list_messages":
-			return map[string]any{"messages": []any{map[string]any{"id": "m1", "threadId": "t1"}}}, nil
-		case "get_message":
-			return map[string]any{
-				"id": "m1", "threadId": "t1", "labelIds": []any{"INBOX", "UNREAD"},
-				"snippet": "Can you reset my VPN token?",
-				"payload": map[string]any{"headers": []any{
-					map[string]any{"name": "From", "value": "Ada Lovelace <ada@groupon.com>"},
-					map[string]any{"name": "Subject", "value": "VPN token"},
-					map[string]any{"name": "Date", "value": "Mon, 01 Dec 2026 15:04:05 +0000"},
+		case "search_threads":
+			if args["query"] == "" || args["pageSize"] == nil {
+				t.Errorf("search_threads args %#v", args)
+			}
+			return map[string]any{"threads": []any{map[string]any{
+				"id": "t1",
+				"messages": []any{map[string]any{
+					"id": "m1", "threadId": "t1", "labelIds": []any{"INBOX", "UNREAD"},
+					"snippet": "Can you reset my VPN token?",
+					"subject": "VPN token",
+					"sender":  map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
+					"date":    "2026-12-01T15:04:05Z",
 				}},
-			}, nil
+			}}}, nil
 		case "gmail_send_message", "update_message_labels":
 			return map[string]any{"ok": true}, nil
 		default:
@@ -67,7 +69,8 @@ func TestListFetchSendArchive(t *testing.T) {
 	var sent, archived bool
 	for _, call := range mock.Calls {
 		if call.Name == "gmail_send_message" {
-			if call.Args["to"] == "ada@groupon.com" && call.Args["subject"] == "Re: VPN token" && call.Args["threadId"] == "t1" {
+			to, _ := call.Args["to"].([]any)
+			if len(to) == 1 && to[0] == "ada@groupon.com" && call.Args["subject"] == "Re: VPN token" && call.Args["replyThreadId"] == "t1" {
 				sent = true
 			}
 		}

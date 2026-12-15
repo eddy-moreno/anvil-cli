@@ -74,17 +74,27 @@ func (m *Model) View() string {
 			b.WriteString(m.viewScroll(m.helpText, m.helpScroll))
 		}
 	}
+	for _, w := range m.warnings {
+		b.WriteString(m.paintedBlock(w, warnText))
+	}
 	if m.err != "" {
-		b.WriteString(clipRunes(m.err, m.cols()))
-		b.WriteByte('\n')
+		b.WriteString(m.paintedBlock(m.err, warnText))
 	}
 	if m.note != "" {
-		b.WriteString(clipRunes(m.note, m.cols()))
-		b.WriteByte('\n')
+		b.WriteString(m.paintedBlock(m.note, func(s string) string { return s }))
 	}
 	b.WriteByte('\n')
-	b.WriteString(hint(m.helpLine()))
+	b.WriteString(styleHelp(m.helpLine()))
 	b.WriteByte('\n')
+	return b.String()
+}
+
+func (m *Model) paintedBlock(text string, paint func(string) string) string {
+	var b strings.Builder
+	for _, line := range wrapBlock(text, m.cols()) {
+		b.WriteString(paint(line))
+		b.WriteByte('\n')
+	}
 	return b.String()
 }
 
@@ -139,7 +149,7 @@ func (m *Model) viewList() string {
 	fmt.Fprintf(&b, "requests %d\n", len(vis))
 	b.WriteString(m.filterLine())
 	b.WriteByte('\n')
-	b.WriteString(clipRunes("  id             src   title          who      age pr category status", m.cols()))
+	b.WriteString(hint(clipRunes("  id             src   title          who      age pr category status", m.cols())))
 	b.WriteByte('\n')
 	if len(vis) == 0 {
 		b.WriteString("No requests matched.\n")
@@ -151,7 +161,11 @@ func (m *Model) viewList() string {
 		end = len(vis)
 	}
 	for i := m.top; i < end; i++ {
-		b.WriteString(row(i == m.cursor, vis[i], m.nowAt(), m.cols()))
+		line := row(i == m.cursor, vis[i], m.nowAt(), m.cols())
+		if i == m.cursor {
+			line = option(line)
+		}
+		b.WriteString(line)
 		b.WriteByte('\n')
 	}
 	return b.String()
@@ -163,13 +177,18 @@ func (m *Model) filterLine() string {
 	parts := make([]string, len(labels))
 	for i := range labels {
 		shown := show(vals[i])
+		label := labels[i] + " " + shown
 		if m.filterOn && i == m.field {
-			parts[i] = labels[i] + " [" + shown + "]"
+			parts[i] = active(labels[i] + " [" + shown + "]")
 		} else {
-			parts[i] = labels[i] + " " + shown
+			parts[i] = option(label)
 		}
 	}
-	return clipRunes(strings.Join(parts, "  "), m.cols())
+	line := strings.Join(parts, "  ")
+	if runeLen(stripANSI(line)) <= m.cols() {
+		return line
+	}
+	return clipRunes(stripANSI(line), m.cols())
 }
 
 func (m *Model) detailText() string {
@@ -239,7 +258,12 @@ func (m *Model) viewStatus() string {
 	fmt.Fprintf(&b, "status %s\nnow %s\n\n", m.detail.ID, orDash(string(m.detail.Status)))
 	switch m.statusStep {
 	case 0:
-		b.WriteString("1 pending\n2 needs-revision\n3 completed\n")
+		b.WriteString(option("1  pending"))
+		b.WriteByte('\n')
+		b.WriteString(option("2  needs-revision"))
+		b.WriteByte('\n')
+		b.WriteString(option("3  completed"))
+		b.WriteByte('\n')
 	case 1:
 		fmt.Fprintf(&b, "Set status to %s?\n", m.statusPick)
 	default:
@@ -289,6 +313,9 @@ func wrapBlock(s string, width int) []string {
 }
 
 func wrapLine(line string, width int) []string {
+	if strings.HasPrefix(strings.TrimSpace(line), "http") {
+		return []string{line}
+	}
 	r := []rune(line)
 	if len(r) <= width {
 		return []string{line}

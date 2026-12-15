@@ -1,10 +1,9 @@
-// Package gchat adapts Google Chat-shaped FoundryAI tools.
+// Package gchat adapts FoundryAI's Google Chat tools.
 //
-// search_messages and send_message are the default Chat tools. list_messages
-// is wired to Gmail, because that is the name Eddy gave Gmail; set
-// tools.gchat_list once tools/list confirms a Chat list tool. search_threads
-// is not called: it sits with the Gmail tool names. Argument shapes for Chat
-// are assumptions and are documented in the README.
+// search_messages lists recent messages (searchParameters is required; an
+// empty object returns recent messages). send_message posts messageText to a
+// conversationId. list_messages reads one known space and needs conversationId,
+// so it is not the inbox.
 package gchat
 
 import (
@@ -40,13 +39,15 @@ func (s *Source) listTool() string {
 }
 
 func (s *Source) List(ctx context.Context) ([]model.Item, error) {
-	args := map[string]any{}
+	params := map[string]any{}
 	if q := strings.TrimSpace(s.Cfg.Query); q != "" {
-		args["query"] = q
+		params["keywords"] = []string{q}
 	}
 	size := config.Limit(s.Cfg.PageSize, 25, 50)
-	args["pageSize"] = size
-	raw, err := s.Client.Call(ctx, s.listTool(), args)
+	raw, err := s.Client.Call(ctx, s.listTool(), map[string]any{
+		"pageSize":         size,
+		"searchParameters": params,
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -54,9 +55,13 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 }
 
 func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
+	params := map[string]any{}
+	if space := conversationOf(nativeID); space != "" {
+		params["conversationId"] = space
+	}
 	raw, err := s.Client.Call(ctx, s.listTool(), map[string]any{
-		"query":    nativeID,
-		"pageSize": 10,
+		"pageSize":         10,
+		"searchParameters": params,
 	})
 	if err != nil {
 		return model.Item{}, err
@@ -81,12 +86,16 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 }
 
 func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
-	args := map[string]any{"text": body}
-	if item.Space != "" {
-		args["space"] = item.Space
+	space := item.Space
+	if space == "" {
+		space = conversationOf(item.NativeID)
+	}
+	args := map[string]any{
+		"conversationId": space,
+		"messageText":    body,
 	}
 	if item.ThreadRef != "" {
-		args["thread"] = item.ThreadRef
+		args["threadId"] = item.ThreadRef
 	}
 	_, err := s.Client.Call(ctx, s.Names.GChatSend, args)
 	return err
@@ -115,11 +124,17 @@ func parseMessages(raw []byte) []model.Item {
 }
 
 func messageItem(m map[string]any) model.Item {
-	name := coerce.String(m["name"])
+	name := coerce.String(m["messageId"])
+	if name == "" {
+		name = coerce.String(m["name"])
+	}
 	if name == "" {
 		name = coerce.String(m["id"])
 	}
-	text := coerce.String(m["text"])
+	text := coerce.String(m["plaintextBody"])
+	if text == "" {
+		text = coerce.String(m["text"])
+	}
 	if text == "" {
 		text = coerce.Text(m["formattedText"])
 	}
@@ -134,6 +149,17 @@ func messageItem(m map[string]any) model.Item {
 	}
 	space := coerce.Map(m["space"])
 	thread := coerce.Map(m["thread"])
+	threadRef := coerce.String(m["threadId"])
+	if threadRef == "" {
+		threadRef = coerce.String(thread["name"])
+	}
+	spaceName := coerce.String(m["conversationId"])
+	if spaceName == "" {
+		spaceName = coerce.String(space["name"])
+	}
+	if spaceName == "" {
+		spaceName = conversationOf(name)
+	}
 	title := text
 	if i := strings.IndexByte(title, '\n'); i >= 0 {
 		title = title[:i]
@@ -153,12 +179,23 @@ func messageItem(m map[string]any) model.Item {
 		NativeStatus: "message",
 		Body:         text,
 		ReplyTo:      email,
-		ThreadRef:    coerce.String(thread["name"]),
-		Space:        coerce.String(space["name"]),
+		ThreadRef:    threadRef,
+		Space:        spaceName,
 		Subject:      coerce.String(space["displayName"]),
 	}
 	if text != "" {
 		it.Thread = []model.Note{{Author: who, At: when, Body: text}}
 	}
 	return it
+}
+
+func conversationOf(id string) string {
+	const marker = "/messages/"
+	if i := strings.Index(id, marker); i > 0 {
+		return id[:i]
+	}
+	if strings.HasPrefix(id, "spaces/") && !strings.Contains(id, "/threads/") {
+		return id
+	}
+	return ""
 }

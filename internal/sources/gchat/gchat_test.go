@@ -53,7 +53,7 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 	}
 	var sent bool
 	for _, call := range mock.Calls {
-		if call.Name == "send_message" && call.Args["text"] == "On the way." && call.Args["space"] == "spaces/AAA" && call.Args["thread"] == "spaces/AAA/threads/T1" {
+		if call.Name == "send_message" && call.Args["messageText"] == "On the way." && call.Args["conversationId"] == "spaces/AAA" && call.Args["threadId"] == "spaces/AAA/threads/T1" {
 			sent = true
 		}
 	}

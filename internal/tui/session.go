@@ -373,9 +373,6 @@ func (m *Model) onList(msg listMsg) (tea.Model, tea.Cmd) {
 	m.items = msg.items
 	m.warnings = msg.warnings
 	m.cursor, m.top = 0, 0
-	if len(msg.warnings) > 0 && m.note == "" {
-		m.note = strings.Join(msg.warnings, " | ")
-	}
 	if msg.dest == scrTriage {
 		m.queue = untriaged(msg.items)
 		m.qpos = 0

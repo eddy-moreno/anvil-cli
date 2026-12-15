@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/connect"
 	"github.com/eddy-moreno/anvil-cli/internal/fai"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/redact"
@@ -136,7 +137,7 @@ func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string,
 	for _, s := range srcs {
 		got, err := s.List(ctx)
 		if err != nil {
-			warns = append(warns, s.Name()+": "+err.Error())
+			warns = append(warns, connect.Format(s.Name(), err))
 			continue
 		}
 		ok++

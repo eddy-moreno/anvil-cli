@@ -352,6 +352,21 @@ func TestAuthHidesToken(t *testing.T) {
 	}
 }
 
+func TestConnectWarningShowsURL(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	m := New(&fakeAPI{}, false, Options{})
+	m.screen = scrList
+	m.warnings = []string{"Jira is not connected. Open this link, choose Connect, sign in, then press r to refresh:\nhttps://foundryai.groupondev.com/settings/connections?source=36a79b3c-230f-43d8-8ea3-dbd75af25a0a"}
+	view := m.View()
+	const url = "https://foundryai.groupondev.com/settings/connections?source=36a79b3c-230f-43d8-8ea3-dbd75af25a0a"
+	if !strings.Contains(view, url) {
+		t.Fatalf("url missing\n%s", view)
+	}
+	if !strings.Contains(view, option("source all")) && !strings.Contains(stripANSI(view), "source all") {
+		t.Fatal("filters are not marked")
+	}
+}
+
 func TestQuit(t *testing.T) {
 	m := New(&fakeAPI{}, false, Options{})
 	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})

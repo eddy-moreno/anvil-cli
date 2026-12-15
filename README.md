@@ -177,16 +177,9 @@ This environment can reach FAI's documentation and `whoami` (credential `stack_p
 
 `editJiraIssue` and `search_tasks` are checked by doctor and are not required for the default flow. Asana has no ordinary "needs revision" state, so that status is stored locally and the task is left incomplete. The default Jira status names (`To Do`, `Needs Revision`, `Done`) have to match the workflow; change `jira.status_names` if they do not.
 
-**Gmail arguments are assumptions.** `tool_docs` on this session did not list them. anvil sends:
+**Connectors.** Jira is an Atlassian sign-in inside FoundryAI. If it is not connected, the list shows the full Settings link (`/settings/connections?source=...`). Choose Connect, sign in, then press `r`. Asana's `get_my_tasks` works with the account that is already signed in. Gmail lists with `search_threads` and sends with `gmail_send_message` (`to` is a list of addresses, `replyThreadId` threads the reply). Google Chat lists with `search_messages` (`searchParameters`, empty for recent messages) and sends with `send_message` (`conversationId`, `messageText`). `list_messages` is Chat and needs a `conversationId`, so it is not the inbox.
 
-- `list_messages`: `query` (default `in:inbox newer_than:30d`), `maxResults`
-- `get_message`: `messageId`, `format`
-- `gmail_send_message`: `to`, `subject`, `body`, `threadId`
-- `update_message_labels`: `messageId`, `addLabelIds` or `removeLabelIds` using the system ids `INBOX` and `UNREAD`
-
-`label_message` is listed by doctor and not called.
-
-**Google Chat arguments are assumptions.** `search_messages` (`query`, `pageSize`) lists messages. `send_message` sends `text`, `space`, and `thread`. `list_messages` is wired to Gmail because that is the name Eddy gave Gmail. `search_threads` is not called; it groups with the Gmail tools. If `anvil doctor` shows that `list_messages` is Chat, set `tools.gmail_list` (for example to `search_threads`) and `tools.gchat_list` to `list_messages`. Chat has no remote status.
+**Gmail fields.** `search_threads` takes `query`, `pageSize`, and `view`. `get_message` takes `messageId` and `messageFormat`. `update_message_labels` takes `messageId` plus `addLabelIds` or `removeLabelIds` (`INBOX` and `UNREAD` are the system ids). `label_message` is checked by doctor and is not called. Chat has no remote status.
 
 **AI.** `agent_ask` with `prompt`, `timeout_s`, and an empty slug (the default agent). If the call comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. Point `ai_tool` and `ai_prompt_arg` at another FAI tool if that name changes.
 
