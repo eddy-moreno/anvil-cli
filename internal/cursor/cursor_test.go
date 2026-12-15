@@ -26,15 +26,23 @@ func helper() {
 		}
 	}
 	joined := strings.Join(os.Args, "\n")
-	for _, want := range []string{"--print", "--mode", "ask", "--output-format", "text", "--trust"} {
+	for _, want := range []string{"--print", "--output-format", "text", "--trust"} {
 		if !strings.Contains(joined, want) {
 			os.Stderr.WriteString("missing " + want + "\n")
 			os.Exit(3)
 		}
 	}
+	if strings.Contains(joined, "--mode") {
+		os.Stderr.WriteString("ask mode must not be set\n")
+		os.Exit(3)
+	}
 	prompt := os.Args[len(os.Args)-1]
 	if !strings.Contains(prompt, "VPN access") {
 		os.Stderr.WriteString("prompt missing title\n")
+		os.Exit(4)
+	}
+	if strings.Contains(strings.ToLower(prompt), "folder") {
+		os.Stderr.WriteString("prompt mentions a folder\n")
 		os.Exit(4)
 	}
 	if strings.Contains(prompt, "super-secret-token") {
@@ -72,5 +80,17 @@ func TestRunMissingCLI(t *testing.T) {
 	}
 	if !strings.Contains(Notice(err, true), "not on PATH") {
 		t.Fatal(Notice(err, true))
+	}
+}
+
+func TestInterviewIsNotAReply(t *testing.T) {
+	if !interview("I don't have the message, and the workspace folder is empty.") {
+		t.Fatal("empty folder")
+	}
+	if !interview("I'm in Ask mode, so I'll only draft the text.") {
+		t.Fatal("ask mode")
+	}
+	if interview("Hi Ada,\n\nVPN is enabled.") {
+		t.Fatal("real reply")
 	}
 }

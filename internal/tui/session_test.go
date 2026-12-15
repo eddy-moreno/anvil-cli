@@ -116,6 +116,7 @@ type fakeAPI struct {
 	sent     []string
 	hold     func()
 	bareGet  bool
+	getBody  string
 	status   []statusCall
 	saved    []model.Suggestion
 	token    string
@@ -133,7 +134,7 @@ func (f *fakeAPI) List(context.Context, model.Filter) ([]model.Item, []string, e
 }
 func (f *fakeAPI) Get(_ context.Context, id string) (model.Item, error) {
 	if f.bareGet {
-		return model.Item{ID: id, Source: "jira", Title: "reloaded"}, nil
+		return model.Item{ID: id, Source: "jira", Title: "reloaded", Body: f.getBody}, nil
 	}
 	for _, it := range f.items {
 		if it.ID == id {
@@ -413,6 +414,24 @@ func TestSolveKeepsListCopy(t *testing.T) {
 	m = press(t, m, "1", "s")
 	if len(m.detail.Thread) == 0 || m.detail.Thread[0].Body != "Any update?" {
 		t.Fatalf("list copy dropped: %+v", m.detail)
+	}
+	if m.detail.Title != "reloaded" {
+		t.Fatalf("reload title dropped: %+v", m.detail.Title)
+	}
+}
+
+func TestSolveKeepsTaskText(t *testing.T) {
+	items := sampleItems()
+	items[0].Body = ""
+	f := &fakeAPI{items: items, draft: "VPN is enabled.", bareGet: true}
+	f.getBody = "Please enable VPN for Ada"
+	m := newSess(t, f)
+	m = press(t, m, "1", "s")
+	if m.detail.Body != "Please enable VPN for Ada" {
+		t.Fatalf("task text dropped: %+v", m.detail)
+	}
+	if len(m.detail.Thread) == 0 {
+		t.Fatal("list thread dropped")
 	}
 }
 

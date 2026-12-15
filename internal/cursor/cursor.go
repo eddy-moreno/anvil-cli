@@ -1,6 +1,7 @@
-// Package cursor drafts a reply by running the Cursor CLI in ask mode.
-// The process gets an empty temporary directory, so it does not read or
-// edit a project. ANVIL_FAI_TOKEN is removed from its environment.
+// Package cursor drafts a reply by running the Cursor CLI.
+// The process runs in a temporary directory that holds only the request, so
+// it does not read or edit a project. ANVIL_FAI_TOKEN is removed from its
+// environment.
 package cursor
 
 import (
@@ -50,7 +51,9 @@ func Run(ctx context.Context, prompt string) (string, error) {
 	}
 	defer os.RemoveAll(dir)
 
-	cmd := exec.CommandContext(ctx, bin, "--print", "--mode", "ask", "--output-format", "text", "--trust", prompt)
+	// The task text is the prompt. Ask mode, and an empty folder, make Cursor
+	// ask for a file instead of writing the reply.
+	cmd := exec.CommandContext(ctx, bin, "--print", "--output-format", "text", "--trust", prompt)
 	cmd.Dir = dir
 	cmd.Env = scrub(os.Environ())
 	var stdout, stderr bytes.Buffer
@@ -66,7 +69,27 @@ func Run(ctx context.Context, prompt string) (string, error) {
 	if text == "" {
 		return "", fmt.Errorf("%w: Cursor returned an empty reply", model.ErrCursor)
 	}
+	if interview(text) {
+		return "", fmt.Errorf("%w: Cursor asked for the request instead of writing the reply", model.ErrCursor)
+	}
 	return text, nil
+}
+
+func interview(text string) bool {
+	s := strings.ToLower(text)
+	for _, phrase := range []string{
+		"workspace folder is empty",
+		"i'm in ask mode",
+		"i am in ask mode",
+		"paste the message",
+		"what you want to say",
+		"could you paste",
+	} {
+		if strings.Contains(s, phrase) {
+			return true
+		}
+	}
+	return false
 }
 
 // Notice is the sentence shown when a draft has to be written by hand.

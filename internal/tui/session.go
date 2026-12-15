@@ -693,8 +693,48 @@ func (m *Model) afterDecision() (tea.Model, tea.Cmd) {
 	return m, m.suggestCmd(m.queue[m.qpos])
 }
 
-func hasThreadOrSpace(it model.Item) bool {
-	return strings.TrimSpace(it.Space) != "" || strings.TrimSpace(it.ThreadRef) != "" || len(it.Thread) > 0
+// mergeDetail keeps the list copy's thread and space when a reload omits
+// them, and takes the description from the reload when the list did not
+// have it. Asana tasks often have notes and no conversation id.
+func mergeDetail(list, got model.Item) model.Item {
+	if strings.TrimSpace(got.Title) != "" {
+		list.Title = got.Title
+	}
+	if strings.TrimSpace(got.Body) != "" {
+		list.Body = got.Body
+	}
+	if name := strings.TrimSpace(got.Requester); name != "" && !strings.EqualFold(name, "unknown") {
+		list.Requester = name
+	}
+	if len(got.Thread) > 0 {
+		list.Thread = got.Thread
+	}
+	if strings.TrimSpace(got.Space) != "" {
+		list.Space = got.Space
+	}
+	if strings.TrimSpace(got.ThreadRef) != "" {
+		list.ThreadRef = got.ThreadRef
+	}
+	if len(got.MessageIDs) > 0 {
+		list.MessageIDs = got.MessageIDs
+	}
+	if strings.TrimSpace(got.ReplyTo) != "" {
+		list.ReplyTo = got.ReplyTo
+	}
+	if len(got.CC) > 0 {
+		list.CC = got.CC
+	}
+	if got.URL != "" {
+		list.URL = got.URL
+	}
+	if strings.TrimSpace(got.Subject) != "" {
+		list.Subject = got.Subject
+	}
+	if got.Status != "" {
+		list.Status = got.Status
+		list.SourceStatus = got.Status
+	}
+	return list
 }
 
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
@@ -709,8 +749,8 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	gen := m.bump()
 	return m, func() tea.Msg {
 		full := it
-		if got, err := m.api.Get(context.Background(), it.ID); err == nil && hasThreadOrSpace(got) {
-			full = got
+		if got, err := m.api.Get(context.Background(), it.ID); err == nil {
+			full = mergeDetail(it, got)
 		}
 		text, err := m.api.Draft(context.Background(), full)
 		return draftMsg{gen: gen, item: full, text: text, err: err}

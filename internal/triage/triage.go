@@ -74,6 +74,7 @@ func Draft(ctx context.Context, ai Completer, it model.Item) (string, error) {
 		fmt.Fprintf(&thread, "%s: %s\n", n.Author, n.Body)
 	}
 	prompt := fmt.Sprintf(`Write the reply Eddy Moreno, IT Operations at Groupon, can send.
+The request below is the whole message. Do not ask for it, for a file, or for a folder.
 Be concise and specific. Do not invent ticket numbers, passwords, or access that is not in the request.
 Plain text only. No preamble and no signature line beyond the reply itself.
 
