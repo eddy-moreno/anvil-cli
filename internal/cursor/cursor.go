@@ -50,11 +50,15 @@ func Run(ctx context.Context, prompt string) (string, error) {
 		return "", err
 	}
 	defer os.RemoveAll(dir)
-
-	// The task text is the prompt. Ask mode, and an empty folder, make Cursor
-	// ask for a file instead of writing the reply.
-	cmd := exec.CommandContext(ctx, bin, "--print", "--output-format", "text", "--trust", prompt)
+	// The task sits in the working directory so Cursor is not looking at an
+	// empty project, and on the command line so Windows can pass it. The
+	// command line stays under the 8191-character limit.
+	if err := os.WriteFile(filepathJoin(dir, "request.txt"), []byte(prompt), 0o600); err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, bin, "--print", "--output-format", "text", "--trust", fitPrompt(prompt))
 	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = scrub(os.Environ())
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -73,6 +77,25 @@ func Run(ctx context.Context, prompt string) (string, error) {
 		return "", fmt.Errorf("%w: Cursor asked for the request instead of writing the reply", model.ErrCursor)
 	}
 	return text, nil
+}
+
+func filepathJoin(dir, name string) string {
+	return dir + string(os.PathSeparator) + name
+}
+
+// fitPrompt keeps the task on the command line. Windows rejects a command
+// longer than 8191 characters, which was dropping the request before Cursor
+// could read it.
+func fitPrompt(prompt string) string {
+	const max = 6000
+	if len(prompt) <= max {
+		return prompt
+	}
+	r := []rune(prompt)
+	if len(r) <= max {
+		return prompt
+	}
+	return string(r[:max])
 }
 
 func interview(text string) bool {

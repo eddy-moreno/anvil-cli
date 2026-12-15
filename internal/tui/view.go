@@ -266,8 +266,20 @@ func (m *Model) viewTriage() string {
 }
 
 func (m *Model) viewSolve() string {
+	it := m.detail
 	var b strings.Builder
-	fmt.Fprintf(&b, "reply %s\n", m.detail.ID)
+	fmt.Fprintf(&b, "reply %s\n%s\nfrom %s\n\n", it.ID, it.Title, orDash(it.Requester))
+	body := strings.TrimSpace(it.Body)
+	if body == "" && len(it.Thread) > 0 {
+		body = strings.TrimSpace(it.Thread[len(it.Thread)-1].Body)
+	}
+	if body == "" {
+		b.WriteString(hint("(this request has no description yet)"))
+		b.WriteString("\n\n")
+	} else {
+		b.WriteString(clipRunes(strings.Join(strings.Fields(body), " "), m.cols()-2))
+		b.WriteString("\n\n")
+	}
 	b.WriteString(hint("draft"))
 	b.WriteString("\n\n")
 	b.WriteString(m.viewScroll(m.draft, m.draftScroll))

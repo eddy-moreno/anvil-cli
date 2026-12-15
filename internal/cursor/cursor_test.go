@@ -83,6 +83,18 @@ func TestRunMissingCLI(t *testing.T) {
 	}
 }
 
+func TestFitPromptStaysOnTheCommandLine(t *testing.T) {
+	short := fitPrompt("title: VPN access")
+	if short != "title: VPN access" {
+		t.Fatal(short)
+	}
+	long := strings.Repeat("a", 9000)
+	got := fitPrompt(long)
+	if len(got) > 6000 {
+		t.Fatalf("len %d", len(got))
+	}
+}
+
 func TestInterviewIsNotAReply(t *testing.T) {
 	if !interview("I don't have the message, and the workspace folder is empty.") {
 		t.Fatal("empty folder")
