@@ -1,0 +1,245 @@
+// Package jira adapts FoundryAI's Jira tools.
+// Argument names match the Atlassian MCP tools FAI exposes:
+// searchJiraIssuesUsingJql, getJiraIssue, listJiraIssueComments,
+// addOrEditJiraIssueComment, transitionJiraIssue.
+package jira
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/eddy-moreno/anvil-cli/internal/coerce"
+	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+// Source reads and updates Jira issues through FoundryAI.
+type Source struct {
+	Client *fai.Client
+	Names  fai.Names
+	Cloud  string
+	Cfg    config.Jira
+}
+
+// New builds a Jira source.
+func New(c *fai.Client, names fai.Names, cloud string, cfg config.Jira) *Source {
+	return &Source{Client: c, Names: names, Cloud: cloud, Cfg: cfg}
+}
+
+func (s *Source) Name() string { return "jira" }
+
+// MapStatus maps a Jira status name and statusCategory key onto anvil's states.
+func MapStatus(name, categoryKey string) model.Status {
+	if strings.EqualFold(categoryKey, "done") {
+		return model.StatusCompleted
+	}
+	n := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case n == "done" || n == "closed" || n == "resolved" || n == "complete" || n == "completed" || n == "cancelled" || n == "canceled" || strings.Contains(n, "won't") || strings.Contains(n, "wont do"):
+		return model.StatusCompleted
+	case strings.Contains(n, "needs revision") || strings.Contains(n, "reopen") || strings.Contains(n, "changes requested") || strings.Contains(n, "waiting for customer") || strings.Contains(n, "waiting for reporter") || strings.Contains(n, "needs info"):
+		return model.StatusNeedsRevision
+	default:
+		return model.StatusPending
+	}
+}
+
+func (s *Source) List(ctx context.Context) ([]model.Item, error) {
+	max := config.Limit(s.Cfg.MaxResults, 50, 100)
+	var all []model.Item
+	pageToken := ""
+	for page := 0; page < 5; page++ {
+		args := map[string]any{
+			"cloudId":               s.Cloud,
+			"jql":                   s.Cfg.JQL,
+			"maxResults":            max,
+			"fields":                []string{"summary", "description", "status", "reporter", "created", "priority", "updated"},
+			"responseContentFormat": "markdown",
+		}
+		if pageToken != "" {
+			args["nextPageToken"] = pageToken
+		}
+		raw, err := s.Client.Call(ctx, s.Names.JiraSearch, args)
+		if err != nil {
+			return nil, err
+		}
+		batch, next, last, err := parseIssues(raw)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, batch...)
+		if len(all) >= max {
+			return all[:max], nil
+		}
+		if last || next == "" {
+			break
+		}
+		pageToken = next
+	}
+	return all, nil
+}
+
+func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
+	raw, err := s.Client.Call(ctx, s.Names.JiraGet, map[string]any{
+		"cloudId":               s.Cloud,
+		"issueIdOrKey":          nativeID,
+		"fields":                []string{"summary", "description", "status", "reporter", "created", "priority"},
+		"responseContentFormat": "markdown",
+	})
+	if err != nil {
+		return model.Item{}, err
+	}
+	items, _, _, err := parseIssues(raw)
+	if err != nil {
+		return model.Item{}, err
+	}
+	var it model.Item
+	if len(items) == 0 {
+		// A single issue object rather than an issues array.
+		m, err := coerce.Object(raw)
+		if err != nil {
+			return model.Item{}, err
+		}
+		it = issueItem(m)
+	} else {
+		it = items[0]
+	}
+	if it.NativeID == "" {
+		it.NativeID = nativeID
+		it.ID = model.ID("jira", nativeID)
+		it.Source = "jira"
+	}
+	comments, err := s.Client.Call(ctx, s.Names.JiraComments, map[string]any{
+		"cloudId":               s.Cloud,
+		"issueIdOrKey":          nativeID,
+		"maxResults":            50,
+		"orderBy":               "created",
+		"responseContentFormat": "markdown",
+	})
+	if err != nil {
+		return model.Item{}, err
+	}
+	it.Thread = parseComments(comments)
+	return it, nil
+}
+
+func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
+	_, err := s.Client.Call(ctx, s.Names.JiraComment, map[string]any{
+		"cloudId":      s.Cloud,
+		"issueIdOrKey": item.NativeID,
+		"commentBody":  body,
+	})
+	return err
+}
+
+func (s *Source) SetStatus(ctx context.Context, item model.Item, status model.Status) error {
+	name := s.Cfg.StatusNames[string(status)]
+	if name == "" {
+		return fmt.Errorf("no Jira status name configured for %s", status)
+	}
+	_, err := s.Client.Call(ctx, s.Names.JiraTransition, map[string]any{
+		"cloudId":      s.Cloud,
+		"issueIdOrKey": item.NativeID,
+		"targetStatus": map[string]string{"name": name},
+	})
+	return err
+}
+
+func parseIssues(raw json.RawMessage) ([]model.Item, string, bool, error) {
+	items, root, err := coerce.Items(raw, "issues", "data")
+	if err != nil {
+		return nil, "", false, err
+	}
+	if items == nil {
+		if _, ok := root["key"]; ok {
+			return []model.Item{issueItem(root)}, "", true, nil
+		}
+		if fields := coerce.Map(root["fields"]); fields != nil && coerce.String(root["key"]) == "" {
+			if coerce.String(root["issueKey"]) != "" || coerce.String(fields["summary"]) != "" {
+				return []model.Item{issueItem(root)}, "", true, nil
+			}
+		}
+	}
+	out := make([]model.Item, 0, len(items))
+	for _, e := range items {
+		if m := coerce.Map(e); m != nil {
+			out = append(out, issueItem(m))
+		}
+	}
+	return out, coerce.String(root["nextPageToken"]), coerce.Bool(root["isLast"]), nil
+}
+
+func issueItem(m map[string]any) model.Item {
+	fields := coerce.Map(m["fields"])
+	if fields == nil {
+		fields = m
+	}
+	key := coerce.String(m["key"])
+	if key == "" {
+		key = coerce.String(m["issueKey"])
+	}
+	status := coerce.Map(fields["status"])
+	if status == nil {
+		status = coerce.Map(m["status"])
+	}
+	cat := coerce.Map(status["statusCategory"])
+	reporter := coerce.Map(fields["reporter"])
+	name := coerce.String(reporter["displayName"])
+	email := coerce.String(reporter["emailAddress"])
+	if name == "" {
+		name = email
+	}
+	if name == "" {
+		name = "unknown"
+	}
+	stName := coerce.String(status["name"])
+	it := model.Item{
+		ID:           model.ID("jira", key),
+		Source:       "jira",
+		NativeID:     key,
+		Title:        firstString(fields, "summary"),
+		Requester:    name,
+		CreatedAt:    coerce.Time(fields["created"]),
+		Status:       MapStatus(stName, coerce.String(cat["key"])),
+		NativeStatus: stName,
+		Body:         coerce.Text(fields["description"]),
+		ReplyTo:      email,
+		Subject:      firstString(fields, "summary"),
+	}
+	if u := coerce.String(m["url"]); u != "" {
+		it.URL = u
+	}
+	return it
+}
+
+func firstString(m map[string]any, key string) string {
+	return strings.TrimSpace(coerce.String(m[key]))
+}
+
+func parseComments(raw json.RawMessage) []model.Note {
+	items, _, err := coerce.Items(raw, "comments", "values")
+	if err != nil {
+		return nil
+	}
+	var out []model.Note
+	for _, e := range items {
+		m := coerce.Map(e)
+		if m == nil {
+			continue
+		}
+		author := coerce.Map(m["author"])
+		name := coerce.String(author["displayName"])
+		if name == "" {
+			name = "unknown"
+		}
+		body := coerce.Text(m["body"])
+		if body == "" {
+			continue
+		}
+		out = append(out, model.Note{Author: name, At: coerce.Time(m["created"]), Body: body})
+	}
+	return out
+}

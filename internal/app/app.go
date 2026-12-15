@@ -1,0 +1,409 @@
+// Package app wires FoundryAI, the source adapters, and the local store.
+package app
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/connect"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+	"github.com/eddy-moreno/anvil-cli/internal/redact"
+	"github.com/eddy-moreno/anvil-cli/internal/secrets"
+	"github.com/eddy-moreno/anvil-cli/internal/sources"
+	"github.com/eddy-moreno/anvil-cli/internal/sources/asana"
+	"github.com/eddy-moreno/anvil-cli/internal/sources/gchat"
+	"github.com/eddy-moreno/anvil-cli/internal/sources/gmail"
+	"github.com/eddy-moreno/anvil-cli/internal/sources/jira"
+	"github.com/eddy-moreno/anvil-cli/internal/store"
+	"github.com/eddy-moreno/anvil-cli/internal/triage"
+)
+
+// App is the operations inbox. Writes are refused while DryRun is set.
+type App struct {
+	Config    config.Config
+	Store     *store.Store
+	Ring      secrets.Ring
+	In        io.Reader
+	Out       io.Writer
+	Err       io.Writer
+	Editor    func(path string) error
+	Now       func() time.Time
+	DryRun    bool
+	AssumeYes bool
+
+	fc          *fai.Client
+	tokenSource string
+	aiDown      bool
+}
+
+func (a *App) now() time.Time {
+	if a != nil && a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+func (a *App) in() io.Reader {
+	if a.In != nil {
+		return a.In
+	}
+	return os.Stdin
+}
+
+func (a *App) out() io.Writer {
+	if a.Out != nil {
+		return a.Out
+	}
+	return os.Stdout
+}
+
+func (a *App) errw() io.Writer {
+	if a.Err != nil {
+		return a.Err
+	}
+	return os.Stderr
+}
+
+func (a *App) ring() secrets.Ring {
+	if a.Ring != nil {
+		return a.Ring
+	}
+	return secrets.OS{}
+}
+
+func (a *App) client(ctx context.Context) (*fai.Client, string, error) {
+	if a.fc != nil {
+		return a.fc, a.tokenSource, nil
+	}
+	tok, src, err := secrets.Resolve(a.ring())
+	if err != nil {
+		return nil, "", err
+	}
+	c, err := fai.Dial(ctx, a.Config.FAIBaseURL, tok, a.Config.Protocol)
+	if err != nil {
+		return nil, src, fmt.Errorf("%s", redact.Secret(tok, err.Error()))
+	}
+	a.fc = c
+	a.tokenSource = src
+	return c, src, nil
+}
+
+func (a *App) adapters(c *fai.Client) []sources.Source {
+	var out []sources.Source
+	n := a.Config.Tools
+	if a.Config.SourceOn("jira") {
+		out = append(out, jira.New(c, n, a.Config.CloudID, a.Config.Jira))
+	}
+	if a.Config.SourceOn("asana") {
+		out = append(out, asana.New(c, n, a.Config.Asana))
+	}
+	if a.Config.SourceOn("gmail") {
+		out = append(out, gmail.New(c, n, a.Config.Gmail))
+	}
+	if a.Config.SourceOn("gchat") {
+		out = append(out, gchat.New(c, n, a.Config.GChat))
+	}
+	return out
+}
+
+func (a *App) adapter(c *fai.Client, name string) (sources.Source, error) {
+	for _, s := range a.adapters(c) {
+		if s.Name() == name {
+			return s, nil
+		}
+	}
+	return nil, fmt.Errorf("source %s is disabled", name)
+}
+
+// List loads every enabled source, applies local overlays, and filters.
+// A source that fails is reported in warnings. The error is set only when
+// every source failed or the token is missing.
+func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string, error) {
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	srcs := a.adapters(c)
+	var items []model.Item
+	var warns []string
+	ok := 0
+	for _, s := range srcs {
+		got, err := s.List(ctx)
+		if err != nil {
+			warns = append(warns, connect.Format(s.Name(), err))
+			continue
+		}
+		ok++
+		for _, it := range got {
+			a.Store.Apply(&it)
+			if f.Match(it) {
+				items = append(items, it)
+			}
+		}
+	}
+	model.Sort(items)
+	if ok == 0 && len(warns) > 0 {
+		return nil, warns, errors.New(strings.Join(warns, "; "))
+	}
+	return items, warns, nil
+}
+
+// Get loads one item and applies the local overlay.
+func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return model.Item{}, err
+	}
+	source, native, err := model.SplitID(id)
+	if err != nil {
+		return model.Item{}, err
+	}
+	s, err := a.adapter(c, source)
+	if err != nil {
+		return model.Item{}, err
+	}
+	it, err := s.Get(ctx, native)
+	if err != nil {
+		return model.Item{}, err
+	}
+	a.Store.Apply(&it)
+	return it, nil
+}
+
+// Suggest asks FoundryAI for a priority and category.
+// When agent chat is down, it returns ErrAgentChat and does not call again.
+func (a *App) Suggest(ctx context.Context, it model.Item) (model.Suggestion, error) {
+	if a.aiDown {
+		return model.Suggestion{}, model.ErrAgentChat
+	}
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return model.Suggestion{}, err
+	}
+	sug, err := triage.Suggest(ctx, a.completer(c), it)
+	if fai.AgentChatDown(err) {
+		a.aiDown = true
+		return model.Suggestion{}, model.ErrAgentChat
+	}
+	return sug, err
+}
+
+// Draft asks FoundryAI for a reply. When agent chat is down, it returns a
+// starter the user can edit, plus ErrAgentChat, and does not call again.
+func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
+	if a.aiDown {
+		return triage.Starter(it), model.ErrAgentChat
+	}
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return "", err
+	}
+	text, err := triage.Draft(ctx, a.completer(c), it)
+	if fai.AgentChatDown(err) {
+		a.aiDown = true
+		return triage.Starter(it), model.ErrAgentChat
+	}
+	return text, err
+}
+
+func (a *App) completer(c *fai.Client) fai.Completer {
+	return fai.Completer{
+		Client:    c,
+		Tool:      a.Config.AITool,
+		PromptArg: a.Config.AIPromptArg,
+		JobTool:   a.Config.Tools.AIJob,
+		Slug:      a.Config.AISlug,
+		TimeoutS:  a.Config.AITimeoutS,
+	}
+}
+
+// SaveTriage stores an accepted suggestion. Dry-run stores nothing.
+func (a *App) SaveTriage(ctx context.Context, id string, sug model.Suggestion) error {
+	if a.DryRun {
+		return model.ErrDryRun
+	}
+	sug = model.NormalizeSuggestion(sug)
+	if err := model.ValidateSuggestion(sug); err != nil {
+		return err
+	}
+	return a.Store.SaveTriage(id, sug, a.now())
+}
+
+// Send posts a reply through FoundryAI after the caller has confirmed.
+func (a *App) Send(ctx context.Context, it model.Item, body string) error {
+	if a.DryRun {
+		return model.ErrDryRun
+	}
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return errors.New("reply is empty")
+	}
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return err
+	}
+	s, err := a.adapter(c, it.Source)
+	if err != nil {
+		return err
+	}
+	return s.Reply(ctx, it, body)
+}
+
+// SetStatus stores the local status and, when remote is set, updates the source.
+func (a *App) SetStatus(ctx context.Context, it model.Item, st model.Status, remote bool) error {
+	if a.DryRun {
+		return model.ErrDryRun
+	}
+	if err := a.Store.SetStatus(it.ID, st); err != nil {
+		return err
+	}
+	if !remote {
+		return nil
+	}
+	c, _, err := a.client(ctx)
+	if err != nil {
+		return fmt.Errorf("saved locally; source update failed: %w", err)
+	}
+	s, err := a.adapter(c, it.Source)
+	if err != nil {
+		return fmt.Errorf("saved locally; source update failed: %w", err)
+	}
+	if err := s.SetStatus(ctx, it, st); err != nil {
+		if errors.Is(err, sources.ErrRemoteUnsupported) {
+			return sources.ErrRemoteUnsupported
+		}
+		return fmt.Errorf("saved locally; source update failed: %w", err)
+	}
+	return nil
+}
+
+// SaveToken stores the FoundryAI token in the OS credential store.
+func (a *App) SaveToken(token string) error {
+	token = strings.TrimSpace(token)
+	if token == "" {
+		return errors.New("token is empty")
+	}
+	if err := a.ring().Set(secrets.Service, secrets.Account, token); err != nil {
+		return fmt.Errorf("credential store: %s", redact.Secret(token, err.Error()))
+	}
+	a.fc = nil
+	return nil
+}
+
+// DeleteToken removes the token from the OS credential store.
+func (a *App) DeleteToken() error {
+	err := a.ring().Delete(secrets.Service, secrets.Account)
+	a.fc = nil
+	if err != nil && !errors.Is(err, secrets.ErrNotFound) {
+		return err
+	}
+	return nil
+}
+
+// Doctor checks the token, whoami, and tools/list.
+func (a *App) Doctor(ctx context.Context) (string, error) {
+	var b strings.Builder
+	fmt.Fprintf(&b, "FoundryAI\n")
+	fmt.Fprintf(&b, "  url:        %s\n", a.Config.FAIBaseURL)
+	tok, src, err := secrets.Resolve(a.ring())
+	if err != nil {
+		fmt.Fprintf(&b, "  token:      missing\n")
+		return b.String(), err
+	}
+	fmt.Fprintf(&b, "  token:      present (%s)\n", src)
+	c, dialErr := fai.Dial(ctx, a.Config.FAIBaseURL, tok, a.Config.Protocol)
+	if dialErr != nil {
+		fmt.Fprintf(&b, "  connect:    failed\n")
+		return b.String(), fmt.Errorf("%s", redact.Secret(tok, dialErr.Error()))
+	}
+	a.fc = c
+	a.tokenSource = src
+	fmt.Fprintf(&b, "  protocol:   %s\n", c.Protocol())
+	id, err := c.WhoAmI(ctx, a.Config.Tools.WhoAmI)
+	if err != nil {
+		fmt.Fprintf(&b, "  whoami:     failed\n")
+		return b.String(), fmt.Errorf("%s", redact.Secret(tok, err.Error()))
+	}
+	fmt.Fprintf(&b, "  name:       %s\n", id.Name)
+	fmt.Fprintf(&b, "  email:      %s\n", id.Email)
+	fmt.Fprintf(&b, "  credential: %s\n", id.Credential)
+	if note := credentialNote(id.Credential); note != "" {
+		b.WriteString(note)
+	}
+	tools, err := c.ListTools(ctx)
+	if err != nil {
+		return b.String(), fmt.Errorf("%s", redact.Secret(tok, err.Error()))
+	}
+	have := map[string]bool{}
+	for _, tool := range tools {
+		have[tool.Name] = true
+	}
+	fmt.Fprintf(&b, "  tools:      %d advertised\n", len(tools))
+	for _, name := range a.Config.Tools.Expected() {
+		mark := "ok"
+		if !have[name] {
+			mark = "MISSING"
+		}
+		fmt.Fprintf(&b, "    %-32s %s\n", name, mark)
+	}
+	ai := a.Config.AITool
+	if ai == "" {
+		ai = a.Config.Tools.AI
+	}
+	state := "MISSING"
+	if have[ai] {
+		state = "ok"
+	}
+	fmt.Fprintf(&b, "  ai:         %s (%s)\n", ai, state)
+	return b.String(), nil
+}
+
+// credentialNote warns only when whoami reports a credential that is not a
+// personal access token. user_pat is a user token; stack_pat is a stack token.
+func credentialNote(kind string) string {
+	switch kind {
+	case "", "user_pat", "stack_pat":
+		return ""
+	default:
+		return fmt.Sprintf("  warning:    credential is %q, expected user_pat or stack_pat\n", kind)
+	}
+}
+
+// Confirm asks a y/N question. Enter and anything other than y/yes is no.
+func (a *App) Confirm(prompt string) (bool, error) {
+	if a.AssumeYes {
+		fmt.Fprintln(a.out(), prompt+"y")
+		return true, nil
+	}
+	fmt.Fprint(a.out(), prompt)
+	line, err := readLine(a.in())
+	if err != nil {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func readLine(r io.Reader) (string, error) {
+	br := bufio.NewReader(r)
+	s, err := br.ReadString('\n')
+	if err != nil && s == "" {
+		if errors.Is(err, io.EOF) {
+			return "", nil
+		}
+		return "", err
+	}
+	return s, nil
+}

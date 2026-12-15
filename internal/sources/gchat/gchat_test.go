@@ -1,0 +1,72 @@
+package gchat
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/fai"
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+	"github.com/eddy-moreno/anvil-cli/internal/sources"
+)
+
+func TestSearchSendAndNoStatus(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "search_messages":
+			return map[string]any{"messages": []any{map[string]any{
+				"name":       "spaces/AAA/messages/1",
+				"text":       "Need a laptop",
+				"createTime": "2026-12-01T15:04:05Z",
+				"sender":     map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
+				"space":      map[string]any{"name": "spaces/AAA", "displayName": "IT Help"},
+				"thread":     map[string]any{"name": "spaces/AAA/threads/T1"},
+			}}}, nil
+		case "send_message":
+			return map[string]any{"ok": true}, nil
+		default:
+			t.Errorf("tool %s", name)
+			return nil, nil
+		}
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.Default().GChat)
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "gchat:spaces/AAA/messages/1" || items[0].Space != "spaces/AAA" {
+		t.Fatalf("%+v", items)
+	}
+	if err := src.Reply(context.Background(), items[0], "On the way."); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.SetStatus(context.Background(), items[0], model.StatusCompleted); !errors.Is(err, sources.ErrRemoteUnsupported) {
+		t.Fatal(err)
+	}
+	var sent bool
+	for _, call := range mock.Calls {
+		if call.Name == "send_message" && call.Args["messageText"] == "On the way." && call.Args["conversationId"] == "spaces/AAA" && call.Args["threadId"] == "spaces/AAA/threads/T1" {
+			sent = true
+		}
+	}
+	if !sent {
+		t.Fatal("send was not called with space and thread")
+	}
+}
+
+func TestConfiguredListTool(t *testing.T) {
+	names := fai.DefaultNames()
+	names.GChatList = "list_chat_messages"
+	src := New(nil, names, config.GChat{})
+	if src.listTool() != "list_chat_messages" {
+		t.Fatal(src.listTool())
+	}
+}

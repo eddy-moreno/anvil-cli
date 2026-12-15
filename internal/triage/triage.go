@@ -1,0 +1,108 @@
+// Package triage asks FoundryAI to prioritise, categorise, and draft replies.
+package triage
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+// Completer is the FoundryAI text call. Tests substitute a fake.
+type Completer interface {
+	Complete(ctx context.Context, prompt string) (string, error)
+}
+
+// Suggest asks for a priority and category. The model must answer with JSON.
+func Suggest(ctx context.Context, ai Completer, it model.Item) (model.Suggestion, error) {
+	prompt := fmt.Sprintf(`You triage an IT operations request for Eddy Moreno at Groupon.
+Reply with JSON only, no markdown fence:
+{"priority":"P1|P2|P3|P4","category":"onboarding|access|hardware|software/install|network|AI tooling|other","reason":"one sentence"}
+P1 is an outage or a blocker today. P2 is business impact this week. P3 is normal. P4 can wait.
+
+source: %s
+title: %s
+requester: %s
+status: %s
+body:
+%s`, it.Source, it.Title, it.Requester, it.Status, clip(it.Body, 4000))
+	raw, err := ai.Complete(ctx, prompt)
+	if err != nil {
+		return model.Suggestion{}, err
+	}
+	return Parse(raw)
+}
+
+// Starter is a reply the user can edit when FoundryAI cannot draft one.
+func Starter(it model.Item) string {
+	name := strings.TrimSpace(it.Requester)
+	if i := strings.IndexByte(name, ' '); i > 0 {
+		name = name[:i]
+	}
+	if name == "" || strings.EqualFold(name, "unknown") {
+		name = "there"
+	}
+	if title := strings.TrimSpace(it.Title); title != "" {
+		return "Hi " + name + ",\n\nAbout \"" + title + "\":\n\n"
+	}
+	return "Hi " + name + ",\n\n"
+}
+
+// Draft asks for a reply Eddy can edit before it is sent.
+func Draft(ctx context.Context, ai Completer, it model.Item) (string, error) {
+	var thread strings.Builder
+	for _, n := range it.Thread {
+		fmt.Fprintf(&thread, "%s: %s\n", n.Author, n.Body)
+	}
+	prompt := fmt.Sprintf(`Write the reply Eddy Moreno, IT Operations at Groupon, can send.
+Be concise and specific. Do not invent ticket numbers, passwords, or access that is not in the request.
+Plain text only. No preamble and no signature line beyond the reply itself.
+
+source: %s
+title: %s
+requester: %s
+body:
+%s
+
+thread:
+%s`, it.Source, it.Title, it.Requester, clip(it.Body, 4000), clip(thread.String(), 4000))
+	text, err := ai.Complete(ctx, prompt)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(text), nil
+}
+
+// Parse reads a suggestion from model output, including a markdown fence.
+func Parse(s string) (model.Suggestion, error) {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```")
+	s = strings.TrimSuffix(s, "```")
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '{'); i >= 0 {
+		if j := strings.LastIndexByte(s, '}'); j > i {
+			s = s[i : j+1]
+		}
+	}
+	var sug model.Suggestion
+	if err := json.Unmarshal([]byte(s), &sug); err != nil {
+		return model.Suggestion{}, fmt.Errorf("triage: %w", err)
+	}
+	sug = model.NormalizeSuggestion(sug)
+	if err := model.ValidateSuggestion(sug); err != nil {
+		return model.Suggestion{}, err
+	}
+	return sug, nil
+}
+
+func clip(s string, n int) string {
+	s = strings.TrimSpace(s)
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
+}

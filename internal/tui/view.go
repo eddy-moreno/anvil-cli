@@ -1,0 +1,362 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+const helpText = `anvil
+
+home
+  1 list    2 triage    3 show    4 solve    5 status
+  d doctor  a auth      ? help    q quit
+
+list
+  up/down move     enter opens, or drafts, or sets status
+  / filter         left/right choose a field, up/down changes it
+  t triage         s solve          u status
+  r refresh        esc back         q quit
+
+request
+  up/down scroll the thread
+  t triage   s solve   u status   esc back
+
+triage
+  a accept the suggestion
+  o override, then left/right and enter
+  n skip     esc back
+
+solve
+  e edit in $EDITOR (notepad when EDITOR is unset on Windows)
+  y send     n do not send
+
+status
+  1 pending  2 needs-revision  3 completed
+  y confirms the next step, n cancels
+  the source is updated only after a second y
+
+Nothing is sent or changed until you confirm.
+esc goes back. q quits. ctrl+c quits from the token prompt.`
+
+func (m *Model) View() string {
+	var b strings.Builder
+	if m.dry {
+		b.WriteString("DRY-RUN  nothing will be sent or changed\n")
+	}
+	m.writeNotices(&b)
+	if m.loading {
+		b.WriteString(m.loadMsg)
+		if m.loadMsg == "" {
+			b.WriteString("Working...")
+		}
+		b.WriteByte('\n')
+	} else {
+		switch m.screen {
+		case scrHome:
+			b.WriteString(HomeScreen())
+			b.WriteByte('\n')
+		case scrList:
+			b.WriteString(m.viewList())
+		case scrDetail:
+			b.WriteString(m.viewScroll(m.detailText(), m.detailScroll))
+		case scrTriage:
+			b.WriteString(m.viewTriage())
+		case scrSolve:
+			b.WriteString(m.viewSolve())
+		case scrStatus:
+			b.WriteString(m.viewStatus())
+		case scrDoctor:
+			b.WriteString(m.viewScroll(m.doctor, m.doctorScroll))
+		case scrAuth:
+			b.WriteString(m.viewAuth())
+		case scrHelp:
+			b.WriteString(m.viewScroll(m.helpText, m.helpScroll))
+		}
+	}
+	b.WriteByte('\n')
+	b.WriteString(styleHelp(m.helpLine()))
+	b.WriteByte('\n')
+	return b.String()
+}
+
+func (m *Model) writeNotices(b *strings.Builder) {
+	for _, w := range m.warnings {
+		b.WriteString(m.paintedBlock(w, warnText))
+	}
+	if m.err != "" {
+		b.WriteString(m.paintedBlock(m.err, warnText))
+	}
+	if m.note != "" {
+		paint := func(s string) string { return s }
+		if strings.Contains(m.note, "Automatic draft") || strings.Contains(m.note, "can't suggest") {
+			paint = hint
+		}
+		b.WriteString(m.paintedBlock(m.note, paint))
+	}
+}
+
+func (m *Model) paintedBlock(text string, paint func(string) string) string {
+	var b strings.Builder
+	for _, line := range wrapBlock(text, m.cols()) {
+		b.WriteString(paint(line))
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (m *Model) cols() int {
+	if m.width > 0 && m.width < 80 {
+		return m.width
+	}
+	return 80
+}
+
+func (m *Model) helpLine() string {
+	var s string
+	switch m.screen {
+	case scrHome:
+		s = "1 list  2 triage  3 show  4 solve  5 status  d doctor  a auth  ? help  q quit"
+	case scrList:
+		if m.filterOn {
+			s = "left/right field  up/down value  enter apply  esc back"
+		} else {
+			s = "up/down  enter open  / filter  t triage  s solve  u status  esc back  q quit"
+		}
+	case scrDetail:
+		s = "up/down scroll  t triage  s solve  u status  esc back  q quit"
+	case scrTriage:
+		if m.override {
+			s = "left/right change  up/down row  enter save  esc cancel"
+		} else {
+			s = "a accept  o override  n skip  esc back  q quit"
+		}
+	case scrSolve:
+		s = "e edit  y send  n do not send  esc back  q quit"
+	case scrStatus:
+		switch m.statusStep {
+		case 1:
+			s = "y set this status  n cancel  esc back"
+		case 2:
+			s = "y update the source too  n keep it local  esc cancel"
+		default:
+			s = "1 pending  2 needs-revision  3 completed  esc back  q quit"
+		}
+	case scrAuth:
+		s = "enter saves the token  esc cancel  ctrl+c quits"
+	default:
+		s = "up/down scroll  esc back  q quit"
+	}
+	return clipRunes(s, m.cols())
+}
+
+func (m *Model) viewList() string {
+	var b strings.Builder
+	vis := m.visible()
+	fmt.Fprintf(&b, "requests %d\n", len(vis))
+	b.WriteString(m.filterLine())
+	b.WriteByte('\n')
+	b.WriteString(hint(clipRunes("  id             src   title          who      age pr category status", m.cols())))
+	b.WriteByte('\n')
+	if len(vis) == 0 {
+		b.WriteString("No requests matched.\n")
+		return b.String()
+	}
+	m.pivot()
+	end := m.top + m.page()
+	if end > len(vis) {
+		end = len(vis)
+	}
+	for i := m.top; i < end; i++ {
+		line := row(i == m.cursor, vis[i], m.nowAt(), m.cols())
+		if i == m.cursor {
+			line = option(line)
+		}
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func (m *Model) filterLine() string {
+	labels := []string{"source", "status", "priority", "category"}
+	vals := []string{m.filter.Source, m.filter.Status, m.filter.Priority, m.filter.Category}
+	parts := make([]string, len(labels))
+	for i := range labels {
+		shown := show(vals[i])
+		label := labels[i] + " " + shown
+		if m.filterOn && i == m.field {
+			parts[i] = active(labels[i] + " [" + shown + "]")
+		} else {
+			parts[i] = option(label)
+		}
+	}
+	line := strings.Join(parts, "  ")
+	if runeLen(stripANSI(line)) <= m.cols() {
+		return line
+	}
+	return clipRunes(stripANSI(line), m.cols())
+}
+
+func (m *Model) detailText() string {
+	it := m.detail
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s\n%s\n", it.ID, it.Title)
+	fmt.Fprintf(&b, "source %s\nrequester %s\nage %s\npriority %s\ncategory %s\nstatus %s",
+		it.Source, orDash(it.Requester), model.Age(it.CreatedAt, m.nowAt()), orDash(it.Priority), orDash(it.Category), orDash(string(it.Status)))
+	if it.NativeStatus != "" {
+		fmt.Fprintf(&b, " (source: %s)", it.NativeStatus)
+	}
+	b.WriteByte('\n')
+	if it.URL != "" {
+		b.WriteString(it.URL)
+		b.WriteByte('\n')
+	}
+	b.WriteByte('\n')
+	b.WriteString(it.Body)
+	b.WriteString("\n\n-- thread --\n")
+	if len(it.Thread) == 0 {
+		b.WriteString("(no messages)\n")
+	}
+	for _, n := range it.Thread {
+		when := ""
+		if !n.At.IsZero() {
+			when = n.At.UTC().Format("2006-01-02 15:04")
+		}
+		fmt.Fprintf(&b, "[%s] %s\n%s\n\n", when, n.Author, n.Body)
+	}
+	return b.String()
+}
+
+func (m *Model) viewTriage() string {
+	if m.qpos >= len(m.queue) {
+		return "Triage caught up.\n"
+	}
+	it := m.queue[m.qpos]
+	var b strings.Builder
+	fmt.Fprintf(&b, "triage %d of %d\n%s\n%s\nrequester %s\n\n", m.qpos+1, len(m.queue), it.ID, it.Title, it.Requester)
+	if m.override {
+		pri := model.Priorities[m.priIdx]
+		cat := model.Categories[m.catIdx]
+		if m.overrideRow == 0 {
+			fmt.Fprintf(&b, "priority  [%s]\ncategory   %s\n", pri, cat)
+		} else {
+			fmt.Fprintf(&b, "priority   %s\ncategory  [%s]\n", pri, cat)
+		}
+		return b.String()
+	}
+	if m.suggestion.Priority == "" {
+		b.WriteString("No suggestion yet.\n")
+		return b.String()
+	}
+	fmt.Fprintf(&b, "suggested %s  %s\n%s\n", m.suggestion.Priority, m.suggestion.Category, m.suggestion.Reason)
+	return b.String()
+}
+
+func (m *Model) viewSolve() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "reply %s\n", m.detail.ID)
+	b.WriteString(hint("draft"))
+	b.WriteString("\n\n")
+	b.WriteString(m.viewScroll(m.draft, m.draftScroll))
+	return b.String()
+}
+
+func (m *Model) viewStatus() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "status %s\nnow %s\n\n", m.detail.ID, orDash(string(m.detail.Status)))
+	switch m.statusStep {
+	case 0:
+		b.WriteString(option("1  pending"))
+		b.WriteByte('\n')
+		b.WriteString(option("2  needs-revision"))
+		b.WriteByte('\n')
+		b.WriteString(option("3  completed"))
+		b.WriteByte('\n')
+	case 1:
+		fmt.Fprintf(&b, "Set status to %s?\n", m.statusPick)
+	default:
+		fmt.Fprintf(&b, "Also update %s on %s?\n", m.detail.ID, m.detail.Source)
+	}
+	return b.String()
+}
+
+func (m *Model) viewAuth() string {
+	n := len(m.authBuf)
+	stars := strings.Repeat("*", n)
+	if n == 0 {
+		stars = "(type, then enter)"
+	}
+	return "FoundryAI personal access token\n\n" + stars + "\n\nStored in the OS credential store. It is not shown and it is not written to disk.\n"
+}
+
+func (m *Model) viewScroll(body string, scroll int) string {
+	lines := wrapBlock(body, m.cols())
+	if scroll < 0 {
+		scroll = 0
+	}
+	if scroll > len(lines) {
+		scroll = len(lines)
+	}
+	end := scroll + m.page()
+	if end > len(lines) {
+		end = len(lines)
+	}
+	var b strings.Builder
+	for _, line := range lines[scroll:end] {
+		b.WriteString(line)
+		b.WriteByte('\n')
+	}
+	return b.String()
+}
+
+func wrapBlock(s string, width int) []string {
+	if width < 20 {
+		width = 20
+	}
+	var out []string
+	for _, line := range strings.Split(s, "\n") {
+		out = append(out, wrapLine(line, width)...)
+	}
+	return out
+}
+
+func wrapLine(line string, width int) []string {
+	if strings.HasPrefix(strings.TrimSpace(line), "http") {
+		return []string{line}
+	}
+	r := []rune(line)
+	if len(r) <= width {
+		return []string{line}
+	}
+	var out []string
+	for len(r) > width {
+		cut := width
+		if sp := lastSpace(r[:cut]); sp > width/2 {
+			cut = sp
+		}
+		out = append(out, strings.TrimRight(string(r[:cut]), " "))
+		r = []rune(strings.TrimLeft(string(r[cut:]), " "))
+	}
+	if len(r) > 0 {
+		out = append(out, string(r))
+	}
+	return out
+}
+
+func lastSpace(r []rune) int {
+	for i := len(r) - 1; i >= 0; i-- {
+		if r[i] == ' ' {
+			return i
+		}
+	}
+	return -1
+}
+
+func orDash(s string) string {
+	if strings.TrimSpace(s) == "" {
+		return "-"
+	}
+	return s
+}
