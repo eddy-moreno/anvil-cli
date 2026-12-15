@@ -149,7 +149,7 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "1-4 priority  c category  s solve  t triage  enter open  esc back  q quit"
+			s = "enter reply  o open  1-4 priority  c category  t triage  esc back  q quit"
 		}
 	case scrDetail:
 		s = "up/down scroll  t triage  s solve  u status  esc back  q quit"
@@ -182,6 +182,8 @@ func (m *Model) viewList() string {
 	var b strings.Builder
 	vis := m.visible()
 	fmt.Fprintf(&b, "requests %d\n", len(vis))
+	b.WriteString(hint(sourceSummary(m.items, m.warnings)))
+	b.WriteByte('\n')
 	b.WriteString(m.filterLine())
 	b.WriteByte('\n')
 	b.WriteString(hint(listHeader(m.cols())))
@@ -208,6 +210,28 @@ func (m *Model) viewList() string {
 				b.WriteByte('\n')
 			}
 		}
+	}
+	return b.String()
+}
+
+func sourceSummary(items []model.Item, warns []string) string {
+	counts := map[string]int{}
+	for _, it := range items {
+		counts[it.Source]++
+	}
+	var b strings.Builder
+	for i, name := range []string{"jira", "asana", "gmail", "gchat"} {
+		if i > 0 {
+			b.WriteString("  ")
+		}
+		state := fmt.Sprintf("%d", counts[name])
+		for _, w := range warns {
+			if strings.HasPrefix(strings.ToLower(w), name) {
+				state = "failed"
+				break
+			}
+		}
+		fmt.Fprintf(&b, "%s %s", name, state)
 	}
 	return b.String()
 }

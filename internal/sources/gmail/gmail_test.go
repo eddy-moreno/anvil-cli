@@ -84,6 +84,31 @@ func TestListFetchSendArchive(t *testing.T) {
 	}
 }
 
+func TestListKeepsThreadWithoutMessages(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		if _, ok := args["view"]; ok {
+			t.Errorf("minimal view drops threads: %#v", args)
+		}
+		return map[string]any{"threads": []any{map[string]any{"id": "t-bare"}}}, nil
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.Default().Gmail)
+	src.Me = "emoreno@groupon.com"
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "gmail:t-bare" {
+		t.Fatalf("%+v", items)
+	}
+}
+
 func TestReplySkipsSelfKeepsCCAndLabelsEveryMessage(t *testing.T) {
 	const token = "anvil-test-token"
 	mock := fai.NewMock(token)

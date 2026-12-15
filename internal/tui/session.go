@@ -452,31 +452,27 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		return m.assignQuick(k)
 	case "c":
 		return m.cycleCategory()
-	case "enter":
+	case "enter", "s":
 		it, ok := m.selected()
 		if !ok {
 			return m, nil
 		}
-		switch m.mode {
-		case modeSolve:
-			return m.openSolve(it)
-		case modeStatus:
+		if m.mode == modeStatus && k == "enter" {
 			return m.openStatus(it)
-		default:
-			return m.openDetail(it)
 		}
+		return m.openSolve(it)
+	case "o":
+		it, ok := m.selected()
+		if !ok {
+			return m, nil
+		}
+		return m.openDetail(it)
 	case "t":
 		it, ok := m.selected()
 		if !ok {
 			return m, nil
 		}
 		return m.openTriage(it)
-	case "s":
-		it, ok := m.selected()
-		if !ok {
-			return m, nil
-		}
-		return m.openSolve(it)
 	case "u":
 		it, ok := m.selected()
 		if !ok {
@@ -801,7 +797,7 @@ func mergeDetail(list, got model.Item) model.Item {
 
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 	m.detail = it
-	m.draft = triage.Starter(it)
+	m.draft = triage.Ready(it)
 	m.draftEdited = false
 	m.draftScroll = 0
 	m.note = "Drafting from the task. You can edit now."

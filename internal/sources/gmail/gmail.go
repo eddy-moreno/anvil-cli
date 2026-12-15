@@ -58,7 +58,6 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.GmailList, map[string]any{
 		"query":    s.Cfg.Query,
 		"pageSize": max,
-		"view":     "THREAD_VIEW_MINIMAL",
 	})
 	if err != nil {
 		return nil, err
@@ -76,20 +75,25 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 		if len(out) >= max {
 			break
 		}
-		if msgs, ok := m["messages"].([]any); ok && len(msgs) > 0 {
-			var parsed []map[string]any
-			for _, rawMsg := range msgs {
-				if mm := coerce.Map(rawMsg); mm != nil {
-					parsed = append(parsed, mm)
+		if msgs, ok := m["messages"].([]any); ok {
+			if len(msgs) > 0 {
+				var parsed []map[string]any
+				for _, rawMsg := range msgs {
+					if mm := coerce.Map(rawMsg); mm != nil {
+						parsed = append(parsed, mm)
+					}
 				}
-			}
-			it := s.threadItem(ctx, coerce.String(m["id"]), parsed, coerce.String(m["viewUrl"]))
-			if it.NativeID != "" {
-				out = append(out, it)
+				it := s.threadItem(ctx, coerce.String(m["id"]), parsed, coerce.String(m["viewUrl"]))
+				if it.NativeID != "" {
+					out = append(out, it)
+				}
+			} else if tid := coerce.String(m["id"]); tid != "" {
+				out = append(out, emailStub(tid))
 			}
 			continue
 		}
-		if messageID(m) == "" && coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" {
+		if bareThread(m) {
+			out = append(out, emailStub(coerce.String(m["id"])))
 			continue
 		}
 		if coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" && header(m, "Subject") == "" {
@@ -421,6 +425,30 @@ func decode64(s string) string {
 func noteFrom(m map[string]any) model.Note {
 	it := messageItem(m)
 	return model.Note{Author: it.Requester, At: it.CreatedAt, Body: it.Body}
+}
+
+func emailStub(threadID string) model.Item {
+	return model.Item{
+		ID:        model.ID("gmail", threadID),
+		Source:    "gmail",
+		NativeID:  threadID,
+		ThreadRef: threadID,
+		Title:     "Email",
+		Requester: "unknown",
+		Status:    model.StatusPending,
+	}
+}
+
+func bareThread(m map[string]any) bool {
+	if coerce.String(m["id"]) == "" {
+		return false
+	}
+	for _, key := range []string{"subject", "snippet", "from", "sender", "plaintextBody"} {
+		if coerce.String(m[key]) != "" || coerce.Map(m[key]) != nil {
+			return false
+		}
+	}
+	return header(m, "Subject") == "" && header(m, "From") == ""
 }
 
 func hasMessage(ids []string, id string) bool {

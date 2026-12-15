@@ -94,7 +94,7 @@ func Default() Config {
 		DraftWith:   "cursor",
 		Tools:       fai.DefaultNames(),
 		Jira: Jira{
-			JQL:        `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`,
+			JQL:        `(assignee = currentUser() OR reporter = currentUser()) AND statusCategory != Done ORDER BY updated DESC`,
 			MaxResults: 50,
 			StatusNames: map[string]string{
 				"pending":        "To Do",
@@ -103,7 +103,7 @@ func Default() Config {
 			},
 		},
 		Asana: Asana{CompletedSince: "now", Limit: 50},
-		Gmail: Gmail{Query: "in:inbox newer_than:30d", MaxResults: 20},
+		Gmail: Gmail{Query: "in:inbox newer_than:90d", MaxResults: 20},
 		GChat: GChat{PageSize: 25},
 	}
 }

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -98,6 +99,9 @@ func TestMissingFile(t *testing.T) {
 	}
 	if cfg.FAIBaseURL != DefaultBaseURL {
 		t.Fatal(cfg.FAIBaseURL)
+	}
+	if !strings.Contains(cfg.Jira.JQL, "reporter = currentUser()") {
+		t.Fatal(cfg.Jira.JQL)
 	}
 	if !cfg.SourceOn("jira") || !cfg.SourceOn("gchat") {
 		t.Fatal("defaults should enable every source")

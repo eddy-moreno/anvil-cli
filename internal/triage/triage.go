@@ -96,15 +96,49 @@ func IsStarter(it model.Item, body string) bool {
 	return body == first
 }
 
-// Starter is a reply the user can edit when FoundryAI cannot draft one.
-func Starter(it model.Item) string {
-	name := strings.TrimSpace(it.Requester)
+// Ready is a reply Eddy can send or edit without waiting on a model.
+func Ready(it model.Item) string {
+	name := firstName(it.Requester)
+	var b strings.Builder
+	b.WriteString("Hi " + name + ",\n\n")
+	if title := strings.TrimSpace(it.Title); title != "" {
+		fmt.Fprintf(&b, "About \"%s\": I'll take care of this", title)
+	} else {
+		b.WriteString("I'll take care of this")
+	}
+	if ask := firstLine(it.Body); ask != "" && !strings.EqualFold(ask, strings.TrimSpace(it.Title)) {
+		fmt.Fprintf(&b, " (%s)", ask)
+	}
+	b.WriteString(".\n\nI'll reply if I need anything else.\n")
+	return b.String()
+}
+
+func firstName(requester string) string {
+	name := strings.TrimSpace(requester)
 	if i := strings.IndexByte(name, ' '); i > 0 {
 		name = name[:i]
 	}
 	if name == "" || strings.EqualFold(name, "unknown") {
-		name = "there"
+		return "there"
 	}
+	return name
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = strings.TrimSpace(s[:i])
+	}
+	r := []rune(s)
+	if len(r) > 120 {
+		return string(r[:120]) + "..."
+	}
+	return s
+}
+
+// Starter is a reply the user can edit when FoundryAI cannot draft one.
+func Starter(it model.Item) string {
+	name := firstName(it.Requester)
 	if title := strings.TrimSpace(it.Title); title != "" {
 		return "Hi " + name + ",\n\nAbout \"" + title + "\":\n\n"
 	}

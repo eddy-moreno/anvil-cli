@@ -291,12 +291,12 @@ func TestSessionListDetailSolveAndStatus(t *testing.T) {
 		t.Fatalf("screen %d", m.screen)
 	}
 	view := m.View()
-	for _, want := range []string{"jira:OPS-1", "VPN access", "Ada L", "3d", "pending", "asana:9001"} {
+	for _, want := range []string{"jira:OPS-1", "VPN access", "Ada L", "3d", "pending", "asana:9001", "jira 1", "asana 1", "gmail 0"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("list missing %q\n%s", want, view)
 		}
 	}
-	m = press(t, m, "enter")
+	m = press(t, m, "o")
 	if m.screen != scrDetail || !strings.Contains(m.View(), "Any update?") {
 		t.Fatalf("detail\n%s", m.View())
 	}
