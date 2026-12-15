@@ -13,6 +13,7 @@ import (
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
 	"github.com/eddy-moreno/anvil-cli/internal/connect"
+	"github.com/eddy-moreno/anvil-cli/internal/cursor"
 	"github.com/eddy-moreno/anvil-cli/internal/fai"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/redact"
@@ -38,6 +39,9 @@ type App struct {
 	Now       func() time.Time
 	DryRun    bool
 	AssumeYes bool
+
+	// CursorRun drafts one reply. Tests set it. Nil runs the Cursor CLI.
+	CursorRun func(ctx context.Context, prompt string) (string, error)
 
 	fc          *fai.Client
 	tokenSource string
@@ -196,9 +200,13 @@ func (a *App) Suggest(ctx context.Context, it model.Item) (model.Suggestion, err
 	return sug, err
 }
 
-// Draft asks FoundryAI for a reply. When agent chat is down, it returns a
-// starter the user can edit, plus ErrAgentChat, and does not call again.
+// Draft writes a reply. The default asks the Cursor CLI and does not call
+// FoundryAI. draft_with "fai" uses agent_ask instead. A failure still
+// returns a starter the user can edit.
 func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
+	if a.usesCursor() {
+		return a.draftCursor(ctx, it)
+	}
 	if a.aiDown {
 		return triage.Starter(it), model.ErrAgentChat
 	}
@@ -212,6 +220,34 @@ func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
 		return triage.Starter(it), model.ErrAgentChat
 	}
 	return text, err
+}
+
+func (a *App) usesCursor() bool {
+	return !strings.EqualFold(strings.TrimSpace(a.Config.DraftWith), "fai")
+}
+
+func (a *App) draftCursor(ctx context.Context, it model.Item) (string, error) {
+	complete := a.CursorRun
+	if complete == nil {
+		complete = cursor.Run
+	}
+	text, err := triage.Draft(ctx, completerFunc(complete), it)
+	if err != nil {
+		if errors.Is(err, model.ErrCursor) {
+			return triage.Starter(it), err
+		}
+		return triage.Starter(it), fmt.Errorf("%w: %s", model.ErrCursor, err.Error())
+	}
+	if strings.TrimSpace(text) == "" {
+		return triage.Starter(it), fmt.Errorf("%w: Cursor returned an empty reply", model.ErrCursor)
+	}
+	return text, nil
+}
+
+type completerFunc func(context.Context, string) (string, error)
+
+func (f completerFunc) Complete(ctx context.Context, prompt string) (string, error) {
+	return f(ctx, prompt)
 }
 
 func (a *App) completer(c *fai.Client) fai.Completer {
@@ -311,6 +347,7 @@ func (a *App) DeleteToken() error {
 // Doctor checks the token, whoami, and tools/list.
 func (a *App) Doctor(ctx context.Context) (string, error) {
 	var b strings.Builder
+	a.writeDraftStatus(&b)
 	fmt.Fprintf(&b, "FoundryAI\n")
 	fmt.Fprintf(&b, "  url:        %s\n", a.Config.FAIBaseURL)
 	tok, src, err := secrets.Resolve(a.ring())
@@ -364,6 +401,22 @@ func (a *App) Doctor(ctx context.Context) (string, error) {
 	}
 	fmt.Fprintf(&b, "  ai:         %s (%s)\n", ai, state)
 	return b.String(), nil
+}
+
+func (a *App) writeDraftStatus(b *strings.Builder) {
+	via := "cursor"
+	if !a.usesCursor() {
+		via = "fai"
+	}
+	fmt.Fprintf(b, "  draft:      %s\n", via)
+	if via != "cursor" {
+		return
+	}
+	if bin := cursor.Bin(); bin != "" {
+		fmt.Fprintf(b, "  cursor cli: %s\n", bin)
+		return
+	}
+	b.WriteString("  cursor cli: not on PATH (install the Cursor CLI, then run agent login)\n")
 }
 
 // credentialNote warns only when whoami reports a credential that is not a

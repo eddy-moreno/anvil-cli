@@ -1,0 +1,76 @@
+package cursor
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eddy-moreno/anvil-cli/internal/model"
+)
+
+func init() {
+	if os.Getenv("ANVIL_CURSOR_HELPER") == "1" {
+		helper()
+		os.Exit(0)
+	}
+}
+
+func helper() {
+	for _, e := range os.Environ() {
+		if strings.HasPrefix(e, "ANVIL_FAI_TOKEN=") {
+			os.Stderr.WriteString("token leaked\n")
+			os.Exit(2)
+		}
+	}
+	joined := strings.Join(os.Args, "\n")
+	for _, want := range []string{"--print", "--mode", "ask", "--output-format", "text", "--trust"} {
+		if !strings.Contains(joined, want) {
+			os.Stderr.WriteString("missing " + want + "\n")
+			os.Exit(3)
+		}
+	}
+	prompt := os.Args[len(os.Args)-1]
+	if !strings.Contains(prompt, "VPN access") {
+		os.Stderr.WriteString("prompt missing title\n")
+		os.Exit(4)
+	}
+	if strings.Contains(prompt, "super-secret-token") {
+		os.Stderr.WriteString("token in prompt\n")
+		os.Exit(5)
+	}
+	os.Stdout.WriteString("```\nHi Ada,\n\nVPN is enabled.\n```\n")
+}
+
+func TestRunAsksAndStripsToken(t *testing.T) {
+	t.Setenv("ANVIL_CURSOR", os.Args[0])
+	t.Setenv("ANVIL_CURSOR_HELPER", "1")
+	t.Setenv("ANVIL_FAI_TOKEN", "super-secret-token")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	got, err := Run(ctx, "title: VPN access\nbody: Please enable VPN")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != "Hi Ada,\n\nVPN is enabled." {
+		t.Fatalf("reply %q", got)
+	}
+}
+
+func TestRunMissingCLI(t *testing.T) {
+	t.Setenv("ANVIL_CURSOR", "")
+	os.Unsetenv("ANVIL_CURSOR")
+	t.Setenv("PATH", t.TempDir())
+	_, err := Run(context.Background(), "title: VPN access")
+	if !strings.Contains(err.Error(), "not on PATH") {
+		t.Fatal(err)
+	}
+	if !errors.Is(err, model.ErrCursor) {
+		t.Fatal(err)
+	}
+	if !strings.Contains(Notice(err, true), "not on PATH") {
+		t.Fatal(Notice(err, true))
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/app"
 	"github.com/eddy-moreno/anvil-cli/internal/build"
 	"github.com/eddy-moreno/anvil-cli/internal/config"
+	"github.com/eddy-moreno/anvil-cli/internal/cursor"
 	"github.com/eddy-moreno/anvil-cli/internal/editor"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 	"github.com/eddy-moreno/anvil-cli/internal/secrets"
@@ -301,11 +302,14 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 				return err
 			}
 			draft, err := a.Draft(context.Background(), it)
-			if err != nil && !errors.Is(err, model.ErrAgentChat) {
+			if err != nil && !errors.Is(err, model.ErrAgentChat) && !errors.Is(err, model.ErrCursor) {
 				return err
 			}
 			if errors.Is(err, model.ErrAgentChat) {
 				fmt.Fprintln(cmd.OutOrStdout(), "FoundryAI can't draft replies from this connection right now. Edit the reply, then confirm to send.")
+			}
+			if errors.Is(err, model.ErrCursor) {
+				fmt.Fprintln(cmd.OutOrStdout(), cursor.Notice(err, false))
 			}
 			if a.DryRun {
 				fmt.Fprintf(cmd.OutOrStdout(), "dry-run: would send this reply to %s\n\n%s\n", it.ID, draft)
@@ -405,7 +409,7 @@ func (o Options) statusCmd(dir *string, dry *bool) *cobra.Command {
 func (o Options) doctorCmd(dir *string, dry *bool) *cobra.Command {
 	return &cobra.Command{
 		Use:   "doctor",
-		Short: "Check the FoundryAI token, whoami, and tools/list",
+		Short: "Check the FoundryAI token, whoami, tools/list, and the Cursor CLI",
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			a, err := o.build(*dir, *dry, false)
 			if err != nil {

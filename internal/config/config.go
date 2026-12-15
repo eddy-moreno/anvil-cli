@@ -5,6 +5,7 @@ package config
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,19 +24,22 @@ const DefaultProtocol = "2025-03-26"
 
 // Config is the on-disk configuration. It never contains a token.
 type Config struct {
-	FAIBaseURL  string    `json:"fai_base_url"`
-	Protocol    string    `json:"fai_protocol"`
-	CloudID     string    `json:"atlassian_cloud_id"`
-	AITool      string    `json:"ai_tool"`
-	AIPromptArg string    `json:"ai_prompt_arg"`
-	AITimeoutS  int       `json:"ai_timeout_s"`
-	AISlug      string    `json:"ai_slug"`
-	Jira        Jira      `json:"jira"`
-	Asana       Asana     `json:"asana"`
-	Gmail       Gmail     `json:"gmail"`
-	GChat       GChat     `json:"gchat"`
-	Tools       fai.Names `json:"tools"`
-	Sources     []string  `json:"sources,omitempty"`
+	FAIBaseURL  string `json:"fai_base_url"`
+	Protocol    string `json:"fai_protocol"`
+	CloudID     string `json:"atlassian_cloud_id"`
+	AITool      string `json:"ai_tool"`
+	AIPromptArg string `json:"ai_prompt_arg"`
+	AITimeoutS  int    `json:"ai_timeout_s"`
+	AISlug      string `json:"ai_slug"`
+	// DraftWith is "cursor" (the Cursor CLI writes the reply) or "fai"
+	// (FoundryAI agent_ask). Empty means cursor.
+	DraftWith string    `json:"draft_with,omitempty"`
+	Jira      Jira      `json:"jira"`
+	Asana     Asana     `json:"asana"`
+	Gmail     Gmail     `json:"gmail"`
+	GChat     GChat     `json:"gchat"`
+	Tools     fai.Names `json:"tools"`
+	Sources   []string  `json:"sources,omitempty"`
 }
 
 // Jira holds the search anvil runs and the status names used when transitioning.
@@ -84,6 +88,7 @@ func Default() Config {
 		AITool:      "agent_ask",
 		AIPromptArg: "prompt",
 		AITimeoutS:  120,
+		DraftWith:   "cursor",
 		Tools:       fai.DefaultNames(),
 		Jira: Jira{
 			JQL:        `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`,
@@ -140,6 +145,17 @@ func Load(dir string) (Config, error) {
 	}
 	if cfg.AITimeoutS <= 0 {
 		cfg.AITimeoutS = 120
+	}
+	if v := strings.TrimSpace(os.Getenv("ANVIL_DRAFT")); v != "" {
+		cfg.DraftWith = v
+	}
+	switch strings.ToLower(strings.TrimSpace(cfg.DraftWith)) {
+	case "", "cursor":
+		cfg.DraftWith = "cursor"
+	case "fai":
+		cfg.DraftWith = "fai"
+	default:
+		return cfg, fmt.Errorf("draft_with must be cursor or fai")
 	}
 	cfg.Tools = fai.DefaultNames().Overlay(cfg.Tools)
 	return cfg, nil
