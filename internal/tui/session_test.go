@@ -124,6 +124,26 @@ func TestAskCursor(t *testing.T) {
 	}
 }
 
+func TestFilterByPriorityAndCategory(t *testing.T) {
+	items := sampleItems()
+	items[0].Priority = "P1"
+	items[0].Category = "access"
+	items[1].Priority = "P3"
+	items[1].Category = "hardware"
+	f := &fakeAPI{items: items}
+	m := newSess(t, f)
+	m = press(t, m, "1", "p")
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "VPN access") || strings.Contains(view, "New laptop") || !strings.Contains(view, "priority P1") {
+		t.Fatalf("priority\n%s", view)
+	}
+	m = press(t, m, "p", "p", "p", "p", "p", "v", "v", "v")
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "New laptop") || strings.Contains(view, "VPN access") || !strings.Contains(view, "category hardware") {
+		t.Fatalf("category\n%s", view)
+	}
+}
+
 func TestTriageWalksAsanaAndJira(t *testing.T) {
 	items := sampleItems()
 	items[1].Priority = ""

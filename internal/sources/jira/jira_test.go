@@ -10,6 +10,25 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
 
+func TestJiraBrowseLink(t *testing.T) {
+	fromSelf := issueItem(map[string]any{
+		"key":  "OPS-3",
+		"self": "https://jira.example.net/rest/api/3/issue/100",
+		"fields": map[string]any{
+			"summary": "VPN",
+			"status":  map[string]any{"name": "To Do"},
+		},
+	})
+	if fromSelf.URL != "https://jira.example.net/browse/OPS-3" {
+		t.Fatal(fromSelf.URL)
+	}
+	src := New(nil, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	linked := src.withLink(model.Item{Source: "jira", NativeID: "OPS-4"})
+	if linked.URL != "https://groupon.atlassian.net/browse/OPS-4" {
+		t.Fatal(linked.URL)
+	}
+}
+
 func TestIssueWho(t *testing.T) {
 	named := issueItem(map[string]any{
 		"key": "OPS-1",

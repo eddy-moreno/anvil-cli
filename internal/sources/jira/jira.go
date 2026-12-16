@@ -102,6 +102,9 @@ func (s *Source) search(ctx context.Context, jql string) ([]model.Item, error) {
 		if err != nil {
 			return nil, err
 		}
+		for i := range batch {
+			batch[i] = s.withLink(batch[i])
+		}
 		all = append(all, batch...)
 		if len(all) >= max {
 			return all[:max], nil
@@ -155,7 +158,19 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 		return it, nil
 	}
 	it.Thread = parseComments(comments)
-	return it, nil
+	return s.withLink(it), nil
+}
+
+func (s *Source) withLink(it model.Item) model.Item {
+	if it.URL != "" || it.NativeID == "" {
+		return it
+	}
+	site := strings.TrimRight(strings.TrimSpace(s.Cfg.Site), "/")
+	if site == "" {
+		return it
+	}
+	it.URL = site + "/browse/" + it.NativeID
+	return it
 }
 
 func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
@@ -264,10 +279,28 @@ func issueItem(m map[string]any) model.Item {
 		ReplyTo:      email,
 		Subject:      firstString(fields, "summary"),
 	}
-	if u := coerce.String(m["url"]); u != "" {
-		it.URL = u
-	}
+	it.URL = jiraLink(m, key)
 	return it
+}
+
+// jiraLink is the browse URL. A self link like
+// https://host/rest/api/3/issue/1 becomes https://host/browse/KEY.
+func jiraLink(m map[string]any, key string) string {
+	for _, k := range []string{"url", "browseUrl"} {
+		if u := strings.TrimSpace(coerce.String(m[k])); u != "" {
+			return u
+		}
+	}
+	self := coerce.String(m["self"])
+	if self == "" {
+		self = coerce.String(coerce.Map(m["fields"])["self"])
+	}
+	if key != "" && self != "" {
+		if i := strings.Index(self, "/rest/"); i > 0 && strings.HasPrefix(self, "https://") && !strings.Contains(self[:i], "api.atlassian.com") {
+			return strings.TrimRight(self[:i], "/") + "/browse/" + key
+		}
+	}
+	return ""
 }
 
 func person(v any) (name, email string) {

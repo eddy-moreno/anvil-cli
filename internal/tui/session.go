@@ -571,8 +571,17 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.openStatus(it)
+	case "p":
+		m.field = 2
+		m.cycleFilter(1)
+		m.note = "Priority " + show(m.filter.Priority) + ". p for the next. v filters category."
+	case "v":
+		m.field = 3
+		m.cycleFilter(1)
+		m.note = "Category " + show(m.filter.Category) + ". v for the next. p filters priority."
 	case "/":
 		m.filterOn = true
+		m.note = "Left and right pick priority or category. Up and down change it."
 	case "r":
 		m.loading = true
 		m.loadMsg = "Refreshing..."
