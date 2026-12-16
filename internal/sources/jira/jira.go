@@ -48,27 +48,62 @@ func MapStatus(name, categoryKey string) model.Status {
 }
 
 func (s *Source) List(ctx context.Context) ([]model.Item, error) {
+	items, err := s.search(ctx, s.Cfg.JQL)
+	if err == nil && len(items) > 0 {
+		return items, nil
+	}
+	// A narrow JQL, or one this Jira rejects, comes back empty or as an error.
+	// The fallback is the signed-in user's own open and recent issues.
+	alt := `assignee = currentUser() OR reporter = currentUser() ORDER BY updated DESC`
+	if strings.TrimSpace(s.Cfg.JQL) == alt {
+		return items, err
+	}
+	more, err2 := s.search(ctx, alt)
+	if err2 != nil {
+		if err != nil {
+			return nil, err
+		}
+		return items, nil
+	}
+	if len(more) > 0 || err != nil {
+		return more, nil
+	}
+	return items, nil
+}
+
+func (s *Source) search(ctx context.Context, jql string) ([]model.Item, error) {
 	max := config.Limit(s.Cfg.MaxResults, 50, 100)
 	var all []model.Item
 	pageToken := ""
 	for page := 0; page < 5; page++ {
 		args := map[string]any{
 			"cloudId":               s.Cloud,
-			"jql":                   s.Cfg.JQL,
+			"jql":                   jql,
 			"maxResults":            max,
-			"fields":                []string{"summary", "description", "status", "reporter", "created", "priority", "updated"},
+			"fields":                jiraFieldList,
 			"responseContentFormat": "markdown",
 		}
 		if pageToken != "" {
 			args["nextPageToken"] = pageToken
 		}
 		raw, err := s.Client.Call(ctx, s.Names.JiraSearch, args)
+		if err != nil && page == 0 && pageToken == "" {
+			// Some Jira tools reject the fields list. Ask again with just the query.
+			raw, err = s.Client.Call(ctx, s.Names.JiraSearch, map[string]any{
+				"cloudId":    s.Cloud,
+				"jql":        jql,
+				"maxResults": max,
+			})
+		}
 		if err != nil {
 			return nil, err
 		}
 		batch, next, last, err := parseIssues(raw)
 		if err != nil {
 			return nil, err
+		}
+		for i := range batch {
+			batch[i] = s.withLink(batch[i])
 		}
 		all = append(all, batch...)
 		if len(all) >= max {
@@ -86,7 +121,7 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.JiraGet, map[string]any{
 		"cloudId":               s.Cloud,
 		"issueIdOrKey":          nativeID,
-		"fields":                []string{"summary", "description", "status", "reporter", "created", "priority"},
+		"fields":                jiraFieldList,
 		"responseContentFormat": "markdown",
 	})
 	if err != nil {
@@ -120,10 +155,29 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 		"responseContentFormat": "markdown",
 	})
 	if err != nil {
-		return model.Item{}, err
+		return it, nil
 	}
 	it.Thread = parseComments(comments)
-	return it, nil
+	return s.withLink(it), nil
+}
+
+func (s *Source) withLink(it model.Item) model.Item {
+	if it.NativeID == "" {
+		return it
+	}
+	if strings.Contains(it.URL, "/jira/servicedesk/projects/") {
+		return it
+	}
+	site := strings.TrimRight(strings.TrimSpace(s.Cfg.Site), "/")
+	if site == "" {
+		return it
+	}
+	project, _, ok := strings.Cut(it.NativeID, "-")
+	if !ok || project == "" {
+		return it
+	}
+	it.URL = site + "/jira/servicedesk/projects/" + project + "/issue/" + it.NativeID
+	return it
 }
 
 func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
@@ -149,9 +203,25 @@ func (s *Source) SetStatus(ctx context.Context, item model.Item, status model.St
 }
 
 func parseIssues(raw json.RawMessage) ([]model.Item, string, bool, error) {
-	items, root, err := coerce.Items(raw, "issues", "data")
+	items, root, err := coerce.Items(raw, "issues", "data", "values", "results")
 	if err != nil {
 		return nil, "", false, err
+	}
+	if len(items) == 0 {
+		for _, key := range []string{"data", "result", "results"} {
+			nested := coerce.Map(root[key])
+			if nested == nil {
+				continue
+			}
+			if s, ok := nested["issues"].([]any); ok {
+				items = s
+				break
+			}
+			if s, ok := nested["values"].([]any); ok {
+				items = s
+				break
+			}
+		}
 	}
 	if items == nil {
 		if _, ok := root["key"]; ok {
@@ -186,12 +256,7 @@ func issueItem(m map[string]any) model.Item {
 		status = coerce.Map(m["status"])
 	}
 	cat := coerce.Map(status["statusCategory"])
-	reporter := coerce.Map(fields["reporter"])
-	name := coerce.String(reporter["displayName"])
-	email := coerce.String(reporter["emailAddress"])
-	if name == "" {
-		name = email
-	}
+	name, email := reporterOf(m)
 	if name == "" {
 		name = "unknown"
 	}
@@ -209,10 +274,96 @@ func issueItem(m map[string]any) model.Item {
 		ReplyTo:      email,
 		Subject:      firstString(fields, "summary"),
 	}
-	if u := coerce.String(m["url"]); u != "" {
-		it.URL = u
-	}
+	it.URL = jiraLink(m, key)
 	return it
+}
+
+// jiraLink is the browse URL. A self link like
+// https://host/rest/api/3/issue/1 becomes https://host/browse/KEY.
+func jiraLink(m map[string]any, key string) string {
+	for _, k := range []string{"url", "browseUrl"} {
+		if u := strings.TrimSpace(coerce.String(m[k])); u != "" {
+			return u
+		}
+	}
+	self := coerce.String(m["self"])
+	if self == "" {
+		self = coerce.String(coerce.Map(m["fields"])["self"])
+	}
+	if key != "" && self != "" {
+		if i := strings.Index(self, "/rest/"); i > 0 && strings.HasPrefix(self, "https://") && !strings.Contains(self[:i], "api.atlassian.com") {
+			return strings.TrimRight(self[:i], "/") + "/browse/" + key
+		}
+	}
+	return ""
+}
+
+const jiraFieldList = "summary,description,status,reporter,creator,assignee,created,priority,updated"
+
+func reporterOf(issue map[string]any) (name, email string) {
+	fields := coerce.Map(issue["fields"])
+	rendered := coerce.Map(issue["renderedFields"])
+	if rendered == nil && fields != nil {
+		rendered = coerce.Map(fields["renderedFields"])
+	}
+	for _, src := range []map[string]any{fields, issue, rendered} {
+		if src == nil {
+			continue
+		}
+		for _, key := range []string{"reporter", "Reporter", "creator", "Creator"} {
+			if n, e := person(src[key]); n != "" && !accountID(n) {
+				return n, e
+			}
+		}
+	}
+	return "", ""
+}
+
+func accountID(s string) bool {
+	if strings.ContainsAny(s, " @") {
+		return false
+	}
+	return len(s) >= 20
+}
+
+func person(v any) (name, email string) {
+	if list, ok := v.([]any); ok {
+		for _, one := range list {
+			if n, e := person(one); n != "" {
+				return n, e
+			}
+		}
+		return "", ""
+	}
+	if m := coerce.Map(v); m != nil {
+		if nested := coerce.Map(m["user"]); nested != nil {
+			if n, e := person(nested); n != "" {
+				return n, e
+			}
+		}
+		name = firstNonEmpty(
+			coerce.String(m["displayName"]),
+			coerce.String(m["DisplayName"]),
+			coerce.String(m["publicName"]),
+			coerce.String(m["name"]),
+			coerce.String(m["display_name"]),
+		)
+		email = firstNonEmpty(coerce.String(m["emailAddress"]), coerce.String(m["email"]), coerce.String(m["EmailAddress"]))
+		if name == "" {
+			name = email
+		}
+		return name, email
+	}
+	return strings.TrimSpace(coerce.String(v)), ""
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func firstString(m map[string]any, key string) string {

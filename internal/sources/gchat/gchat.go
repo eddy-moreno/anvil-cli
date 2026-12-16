@@ -8,6 +8,7 @@ package gchat
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	"github.com/eddy-moreno/anvil-cli/internal/coerce"
@@ -51,7 +52,7 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 	if err != nil {
 		return nil, err
 	}
-	return parseMessages(raw), nil
+	return parseMessages(raw)
 }
 
 func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
@@ -66,29 +67,25 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 	if err != nil {
 		return model.Item{}, err
 	}
-	items := parseMessages(raw)
+	items, err := parseMessages(raw)
+	if err != nil {
+		return model.Item{}, err
+	}
 	for _, it := range items {
 		if it.NativeID == nativeID {
 			return it, nil
 		}
 	}
-	if len(items) == 1 {
-		return items[0], nil
-	}
-	return model.Item{
-		ID:       model.ID("gchat", nativeID),
-		Source:   "gchat",
-		NativeID: nativeID,
-		Title:    nativeID,
-		Status:   model.StatusPending,
-		Body:     "Chat message could not be reloaded. What was on the list is the latest copy anvil had.",
-	}, nil
+	return model.Item{}, fmt.Errorf("gchat: message %s was not found", nativeID)
 }
 
 func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
 	space := item.Space
 	if space == "" {
 		space = conversationOf(item.NativeID)
+	}
+	if strings.TrimSpace(space) == "" {
+		return fmt.Errorf("gchat: conversation id is empty")
 	}
 	args := map[string]any{
 		"conversationId": space,
@@ -107,20 +104,20 @@ func (s *Source) SetStatus(context.Context, model.Item, model.Status) error {
 	return sources.ErrRemoteUnsupported
 }
 
-func parseMessages(raw []byte) []model.Item {
+func parseMessages(raw []byte) ([]model.Item, error) {
 	items, _, err := coerce.Items(raw, "messages", "results")
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []model.Item
 	for _, e := range items {
 		m := coerce.Map(e)
-		if m == nil {
+		if m == nil || fromSpace(m) {
 			continue
 		}
 		out = append(out, messageItem(m))
 	}
-	return out
+	return out, nil
 }
 
 func messageItem(m map[string]any) model.Item {
@@ -187,6 +184,33 @@ func messageItem(m map[string]any) model.Item {
 		it.Thread = []model.Note{{Author: who, At: when, Body: text}}
 	}
 	return it
+}
+
+// fromSpace reports a Chat space. A message stays only when Chat says it is
+// a direct message. Search results often omit the type, and those are spaces.
+func fromSpace(m map[string]any) bool {
+	space := coerce.Map(m["space"])
+	kind := strings.ToUpper(strings.TrimSpace(first(
+		coerce.String(space["spaceType"]),
+		coerce.String(space["type"]),
+		coerce.String(m["spaceType"]),
+		coerce.String(m["type"]),
+	)))
+	switch kind {
+	case "DIRECT_MESSAGE", "DM":
+		return false
+	default:
+		return true
+	}
+}
+
+func first(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func conversationOf(id string) string {

@@ -9,8 +9,24 @@ import (
 	"github.com/zalando/go-keyring"
 )
 
-func TestResolvePrefersStore(t *testing.T) {
+func TestResolveEnvOverridesStore(t *testing.T) {
 	t.Setenv(EnvVar, "from-env")
+	mem := &Mem{}
+	if err := mem.Set(Service, Account, "from-store"); err != nil {
+		t.Fatal(err)
+	}
+	tok, src, err := Resolve(mem)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tok != "from-env" || src != EnvVar {
+		t.Fatalf("got %s from %s", tok, src)
+	}
+}
+
+func TestResolveStoreWhenEnvUnset(t *testing.T) {
+	t.Setenv(EnvVar, "")
+	os.Unsetenv(EnvVar)
 	mem := &Mem{}
 	if err := mem.Set(Service, Account, "from-store"); err != nil {
 		t.Fatal(err)

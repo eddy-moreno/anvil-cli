@@ -81,6 +81,7 @@ func styleHelp(s string) string {
 var keyTokens = []string{
 	"up/down", "left/right", "ctrl+c", "backspace", "enter", "esc",
 	"?", "/", "q", "t", "s", "u", "r", "a", "o", "n", "e", "y", "d",
+	"c", "p", "f", "x", "z", "g", "k",
 	"1", "2", "3", "4", "5",
 }
 

@@ -10,6 +10,7 @@ package gmail
 import (
 	"context"
 	"encoding/base64"
+	"fmt"
 	"strings"
 
 	"github.com/eddy-moreno/anvil-cli/internal/coerce"
@@ -23,6 +24,8 @@ type Source struct {
 	Client *fai.Client
 	Names  fai.Names
 	Cfg    config.Gmail
+	// Me is the signed-in address. Empty means look it up with whoami.
+	Me string
 }
 
 // New builds a Gmail source.
@@ -55,7 +58,6 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.GmailList, map[string]any{
 		"query":    s.Cfg.Query,
 		"pageSize": max,
-		"view":     "THREAD_VIEW_MINIMAL",
 	})
 	if err != nil {
 		return nil, err
@@ -73,27 +75,25 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 		if len(out) >= max {
 			break
 		}
-		if msgs, ok := m["messages"].([]any); ok && len(msgs) > 0 {
-			it := messageItem(coerce.Map(msgs[len(msgs)-1]))
-			if tid := coerce.String(m["id"]); tid != "" && it.ThreadRef == "" {
-				it.ThreadRef = tid
-			}
-			if it.URL == "" {
-				it.URL = coerce.String(m["viewUrl"])
-			}
-			var notes []model.Note
-			for _, rawMsg := range msgs {
-				if mm := coerce.Map(rawMsg); mm != nil {
-					notes = append(notes, noteFrom(mm))
+		if msgs, ok := m["messages"].([]any); ok {
+			if len(msgs) > 0 {
+				var parsed []map[string]any
+				for _, rawMsg := range msgs {
+					if mm := coerce.Map(rawMsg); mm != nil {
+						parsed = append(parsed, mm)
+					}
 				}
-			}
-			it.Thread = notes
-			if it.NativeID != "" {
-				out = append(out, it)
+				it := s.threadItem(ctx, coerce.String(m["id"]), parsed, coerce.String(m["viewUrl"]))
+				if it.NativeID != "" {
+					out = append(out, it)
+				}
+			} else if tid := coerce.String(m["id"]); tid != "" {
+				out = append(out, emailStub(tid))
 			}
 			continue
 		}
-		if messageID(m) == "" && coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" {
+		if bareThread(m) {
+			out = append(out, emailStub(coerce.String(m["id"])))
 			continue
 		}
 		if coerce.String(m["subject"]) == "" && coerce.String(m["snippet"]) == "" && header(m, "Subject") == "" {
@@ -101,19 +101,35 @@ func (s *Source) List(ctx context.Context) ([]model.Item, error) {
 			if id == "" {
 				continue
 			}
-			full, err := s.Get(ctx, id)
+			full, err := s.fetchMessage(ctx, id)
 			if err != nil {
 				return nil, err
 			}
 			out = append(out, full)
 			continue
 		}
-		out = append(out, messageItem(m))
+		out = append(out, s.threadItem(ctx, "", []map[string]any{m}, ""))
 	}
 	return out, nil
 }
 
 func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
+	if it, err := s.fetchMessage(ctx, nativeID); err == nil && (it.NativeID == nativeID || it.ThreadRef == nativeID || hasMessage(it.MessageIDs, nativeID)) {
+		return it, nil
+	}
+	items, err := s.List(ctx)
+	if err != nil {
+		return model.Item{}, err
+	}
+	for _, it := range items {
+		if it.NativeID == nativeID || it.ThreadRef == nativeID || hasMessage(it.MessageIDs, nativeID) {
+			return it, nil
+		}
+	}
+	return model.Item{}, fmt.Errorf("gmail: thread %s was not found", nativeID)
+}
+
+func (s *Source) fetchMessage(ctx context.Context, nativeID string) (model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.GmailGet, map[string]any{
 		"messageId":     nativeID,
 		"messageFormat": "PLAIN_TEXT",
@@ -122,18 +138,13 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 		return model.Item{}, err
 	}
 	if msgs, _, err := coerce.Items(raw, "messages"); err == nil && len(msgs) > 0 {
-		var thread []model.Note
-		var last model.Item
+		var parsed []map[string]any
 		for _, e := range msgs {
-			m := coerce.Map(e)
-			if m == nil {
-				continue
+			if m := coerce.Map(e); m != nil {
+				parsed = append(parsed, m)
 			}
-			last = messageItem(m)
-			thread = append(thread, noteFrom(m))
 		}
-		last.Thread = thread
-		return last, nil
+		return s.threadItem(ctx, "", parsed, ""), nil
 	}
 	m, err := coerce.Object(raw)
 	if err != nil {
@@ -142,9 +153,7 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 	if inner := coerce.Map(m["message"]); inner != nil {
 		m = inner
 	}
-	it := messageItem(m)
-	it.Thread = []model.Note{noteFrom(m)}
-	return it, nil
+	return s.threadItem(ctx, "", []map[string]any{m}, ""), nil
 }
 
 func (s *Source) Reply(ctx context.Context, item model.Item, body string) error {
@@ -163,6 +172,9 @@ func (s *Source) Reply(ctx context.Context, item model.Item, body string) error 
 		"subject": subject,
 		"body":    body,
 	}
+	if len(item.CC) > 0 {
+		args["cc"] = item.CC
+	}
 	if item.ThreadRef != "" {
 		args["replyThreadId"] = item.ThreadRef
 	}
@@ -174,14 +186,84 @@ func (s *Source) Reply(ctx context.Context, item model.Item, body string) error 
 // other state back in the inbox. needs-revision stays in the inbox; the
 // precise state is the local overlay. Label ids are the Gmail system ids.
 func (s *Source) SetStatus(ctx context.Context, item model.Item, status model.Status) error {
-	args := map[string]any{"messageId": item.NativeID}
-	if status == model.StatusCompleted {
-		args["removeLabelIds"] = []string{"INBOX", "UNREAD"}
-	} else {
-		args["addLabelIds"] = []string{"INBOX"}
+	ids := item.MessageIDs
+	if len(ids) == 0 {
+		return fmt.Errorf("gmail thread %s has no messages to label", item.NativeID)
 	}
-	_, err := s.Client.Call(ctx, s.Names.GmailLabels, args)
-	return err
+	for _, id := range ids {
+		args := map[string]any{"messageId": id}
+		if status == model.StatusCompleted {
+			args["removeLabelIds"] = []string{"INBOX", "UNREAD"}
+		} else {
+			args["addLabelIds"] = []string{"INBOX"}
+		}
+		if _, err := s.Client.Call(ctx, s.Names.GmailLabels, args); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Source) self(ctx context.Context) string {
+	if strings.TrimSpace(s.Me) != "" || s.Client == nil {
+		return strings.ToLower(strings.TrimSpace(s.Me))
+	}
+	id, err := s.Client.WhoAmI(ctx, s.Names.WhoAmI)
+	if err != nil {
+		return ""
+	}
+	s.Me = id.Email
+	return strings.ToLower(strings.TrimSpace(s.Me))
+}
+
+// threadItem keys the item by the Gmail thread so a new message does not
+// drop a saved triage or status. The reply goes to the latest sender who is
+// not the signed-in user, and keeps that message's CC.
+func (s *Source) threadItem(ctx context.Context, threadID string, msgs []map[string]any, url string) model.Item {
+	me := s.self(ctx)
+	var notes []model.Note
+	var ids []string
+	var last model.Item
+	var reply model.Item
+	var replyMsg map[string]any
+	for _, m := range msgs {
+		it := messageItem(m)
+		if it.NativeID != "" {
+			ids = append(ids, it.NativeID)
+		}
+		notes = append(notes, noteFrom(m))
+		last = it
+		if it.ReplyTo != "" && !sameEmail(it.ReplyTo, me) {
+			reply = it
+			replyMsg = m
+		}
+	}
+	base := last
+	if reply.NativeID != "" {
+		base = reply
+	} else if len(msgs) > 0 {
+		replyMsg = msgs[len(msgs)-1]
+	}
+	if threadID == "" {
+		threadID = base.ThreadRef
+	}
+	if threadID == "" {
+		threadID = base.NativeID
+	}
+	base.ID = model.ID("gmail", threadID)
+	base.NativeID = threadID
+	base.ThreadRef = threadID
+	base.Thread = notes
+	base.MessageIDs = ids
+	base.CC = ccList(replyMsg, me, base.ReplyTo)
+	if url != "" {
+		base.URL = url
+	}
+	if last.NativeID != "" {
+		base.Status = last.Status
+		base.NativeStatus = last.NativeStatus
+	}
+	return base
 }
 
 type noRecipientError struct{}
@@ -343,4 +425,82 @@ func decode64(s string) string {
 func noteFrom(m map[string]any) model.Note {
 	it := messageItem(m)
 	return model.Note{Author: it.Requester, At: it.CreatedAt, Body: it.Body}
+}
+
+func emailStub(threadID string) model.Item {
+	return model.Item{
+		ID:        model.ID("gmail", threadID),
+		Source:    "gmail",
+		NativeID:  threadID,
+		ThreadRef: threadID,
+		Title:     "Email",
+		Requester: "unknown",
+		Status:    model.StatusPending,
+	}
+}
+
+func bareThread(m map[string]any) bool {
+	if coerce.String(m["id"]) == "" {
+		return false
+	}
+	for _, key := range []string{"subject", "snippet", "from", "sender", "plaintextBody"} {
+		if coerce.String(m[key]) != "" || coerce.Map(m[key]) != nil {
+			return false
+		}
+	}
+	return header(m, "Subject") == "" && header(m, "From") == ""
+}
+
+func hasMessage(ids []string, id string) bool {
+	for _, each := range ids {
+		if each == id {
+			return true
+		}
+	}
+	return false
+}
+
+func sameEmail(a, b string) bool {
+	a = strings.ToLower(strings.TrimSpace(a))
+	b = strings.ToLower(strings.TrimSpace(b))
+	return a != "" && a == b
+}
+
+func ccList(m map[string]any, me, to string) []string {
+	if m == nil {
+		return nil
+	}
+	var raw []string
+	switch cc := m["cc"].(type) {
+	case []any:
+		for _, e := range cc {
+			_, email := party(e)
+			raw = append(raw, email)
+		}
+	case string:
+		for _, part := range strings.Split(cc, ",") {
+			raw = append(raw, coerce.Email(part))
+		}
+	default:
+		if cc != nil {
+			_, email := party(cc)
+			raw = append(raw, email)
+		}
+	}
+	if h := header(m, "Cc"); h != "" {
+		for _, part := range strings.Split(h, ",") {
+			raw = append(raw, coerce.Email(part))
+		}
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range raw {
+		e = strings.ToLower(strings.TrimSpace(e))
+		if e == "" || sameEmail(e, me) || sameEmail(e, to) || seen[e] {
+			continue
+		}
+		seen[e] = true
+		out = append(out, e)
+	}
+	return out
 }

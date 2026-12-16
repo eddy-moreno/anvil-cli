@@ -13,7 +13,7 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
 
-const optFields = "gid,name,notes,completed,completed_at,created_at,permalink_url,assignee.name,created_by.name,due_on,approval_status"
+const optFields = "gid,name,notes,html_notes,completed,completed_at,created_at,permalink_url,assignee.name,created_by.name,due_on,approval_status"
 
 // Source reads and updates Asana tasks through FoundryAI.
 type Source struct {
@@ -166,10 +166,45 @@ func taskItem(m map[string]any) model.Item {
 		CreatedAt:    coerce.Time(m["created_at"]),
 		Status:       MapStatus(coerce.Bool(m["completed"]), approval),
 		NativeStatus: nativeAsana(coerce.Bool(m["completed"]), approval),
-		Body:         coerce.Text(m["notes"]),
-		URL:          coerce.String(m["permalink_url"]),
+		Body:         taskBody(m),
+		URL:          taskURL(m, gid),
 		Subject:      coerce.String(m["name"]),
 	}
+}
+
+func taskURL(m map[string]any, gid string) string {
+	for _, key := range []string{"permalink_url", "permalinkUrl", "url"} {
+		if u := strings.TrimSpace(coerce.String(m[key])); u != "" {
+			return u
+		}
+	}
+	if gid == "" {
+		return ""
+	}
+	return "https://app.asana.com/0/0/" + gid
+}
+
+func taskBody(m map[string]any) string {
+	if body := strings.TrimSpace(coerce.Text(m["notes"])); body != "" {
+		return body
+	}
+	return stripTags(coerce.String(m["html_notes"]))
+}
+
+func stripTags(s string) string {
+	var b strings.Builder
+	in := false
+	for _, r := range s {
+		switch {
+		case r == '<':
+			in = true
+		case r == '>':
+			in = false
+		case !in:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func nativeAsana(completed bool, approval string) string {
@@ -194,7 +229,10 @@ func parseStories(raw []byte) []model.Note {
 			continue
 		}
 		text := coerce.String(m["text"])
-		if text == "" {
+		if strings.TrimSpace(text) == "" {
+			text = stripTags(coerce.String(m["html_text"]))
+		}
+		if strings.TrimSpace(text) == "" {
 			continue
 		}
 		by := coerce.Map(m["created_by"])

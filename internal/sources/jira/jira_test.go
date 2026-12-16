@@ -2,12 +2,73 @@ package jira
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
 	"github.com/eddy-moreno/anvil-cli/internal/fai"
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
+
+func TestJiraBrowseLink(t *testing.T) {
+	fromSelf := issueItem(map[string]any{
+		"key":  "OPS-3",
+		"self": "https://jira.example.net/rest/api/3/issue/100",
+		"fields": map[string]any{
+			"summary": "VPN",
+			"status":  map[string]any{"name": "To Do"},
+		},
+	})
+	if fromSelf.URL != "https://jira.example.net/browse/OPS-3" {
+		t.Fatal(fromSelf.URL)
+	}
+	src := New(nil, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	linked := src.withLink(model.Item{Source: "jira", NativeID: "IT-18123", URL: "https://groupon.atlassian.net/browse/IT-18123"})
+	const want = "https://groupondev.atlassian.net/jira/servicedesk/projects/IT/issue/IT-18123"
+	if linked.URL != want {
+		t.Fatal(linked.URL)
+	}
+}
+
+func TestIssueWho(t *testing.T) {
+	named := issueItem(map[string]any{
+		"key": "OPS-1",
+		"fields": map[string]any{
+			"summary":  "VPN",
+			"reporter": map[string]any{"name": "Ada Lovelace"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if named.Requester != "Ada Lovelace" {
+		t.Fatal(named.Requester)
+	}
+	reported := issueItem(map[string]any{
+		"key": "OPS-2",
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"reporter": map[string]any{"displayName": "Ada Lovelace", "emailAddress": "ada@groupon.com"},
+			"assignee": map[string]any{"displayName": "Eddy Moreno", "emailAddress": "emoreno@groupon.com"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if reported.Requester != "Ada Lovelace" || reported.ReplyTo != "ada@groupon.com" {
+		t.Fatalf("reporter %s %s", reported.Requester, reported.ReplyTo)
+	}
+	pascal := issueItem(map[string]any{
+		"key": "OPS-3",
+		"renderedFields": map[string]any{
+			"reporter": map[string]any{"DisplayName": "Grace Hopper"},
+		},
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"reporter": map[string]any{"accountId": "5b10ac8d82e05b22cc7d4ef5"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if pascal.Requester != "Grace Hopper" {
+		t.Fatal(pascal.Requester)
+	}
+}
 
 func TestMapStatus(t *testing.T) {
 	if MapStatus("Waiting for support", "indeterminate") != model.StatusPending {
@@ -102,6 +163,77 @@ func TestListGetReplyTransition(t *testing.T) {
 	}
 	if !sawComment || !sawTransition {
 		t.Fatalf("comment %v transition %v", sawComment, sawTransition)
+	}
+}
+
+func TestListUsesFallbackAndNestedIssues(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	issue := map[string]any{
+		"key": "OPS-9",
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"status":   map[string]any{"name": "To Do"},
+			"reporter": map[string]any{"displayName": "Ada Lovelace"},
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		if name != "searchJiraIssuesUsingJql" {
+			return map[string]any{}, nil
+		}
+		jql, _ := args["jql"].(string)
+		if strings.Contains(jql, "statusCategory") {
+			return nil, context.DeadlineExceeded
+		}
+		return map[string]any{"data": map[string]any{"issues": []any{issue}}}, nil
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "jira:OPS-9" {
+		t.Fatalf("%+v", items)
+	}
+}
+
+func TestGetKeepsIssueWhenCommentsFail(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	issue := map[string]any{
+		"key": "OPS-2",
+		"fields": map[string]any{
+			"summary": "Laptop",
+			"status":  map[string]any{"name": "To Do"},
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "getJiraIssue":
+			return issue, nil
+		case "listJiraIssueComments":
+			return nil, context.DeadlineExceeded
+		default:
+			return nil, nil
+		}
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	got, err := src.Get(context.Background(), "OPS-2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Title != "Laptop" || len(got.Thread) != 0 {
+		t.Fatalf("%+v", got)
 	}
 }
 

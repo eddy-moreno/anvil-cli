@@ -29,15 +29,19 @@ var ErrAgentChat = errors.New("foundryai agent chat is unavailable from this con
 // is still usable.
 var ErrCursor = errors.New("cursor could not draft a reply")
 
+// ErrNothingNew means the newest comment is the signed-in user's, so there
+// is no one else to reply to.
+var ErrNothingNew = errors.New("the last comment is yours")
+
 // Priorities the triage engine is allowed to store.
 var Priorities = []string{"P1", "P2", "P3", "P4"}
 
 // Categories the triage engine is allowed to store.
 var Categories = []string{
-	"onboarding",
+	"onboarding/offboarding",
 	"access",
 	"hardware",
-	"software/install",
+	"software",
 	"network",
 	"AI tooling",
 	"other",
@@ -59,9 +63,84 @@ type Item struct {
 	URL          string
 	Thread       []Note
 	ReplyTo      string
+	CC           []string
+	MessageIDs   []string
 	ThreadRef    string
 	Subject      string
 	Space        string
+	// SourceStatus is the status the source reported, before a local override.
+	SourceStatus Status
+	// Mine is set when the requester is the signed-in user.
+	Mine bool
+}
+
+// FromMe reports whether the requester is the signed-in user.
+// A matching email wins. The display name matches only when it is the same
+// full name, so a shared first name is not treated as you.
+func FromMe(it Item, name, email string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	reply := strings.ToLower(strings.TrimSpace(it.ReplyTo))
+	who := strings.ToLower(strings.TrimSpace(it.Requester))
+	if email != "" && (reply == email || who == email || strings.Contains(who, "<"+email+">")) {
+		return true
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name != "" && who == name {
+		return true
+	}
+	return false
+}
+
+// FromAuthor reports whether a comment author is the signed-in user.
+// Two names match when the shorter one's words all appear in the longer one,
+// so "Eddy Moreno" matches "Eddy Esequiel Moreno".
+func FromAuthor(author, name, email string) bool {
+	author = strings.TrimSpace(author)
+	if author == "" || strings.EqualFold(author, "unknown") {
+		return false
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email != "" && strings.Contains(strings.ToLower(author), email) {
+		return true
+	}
+	if name != "" && strings.EqualFold(strings.TrimSpace(name), author) {
+		return true
+	}
+	short, long := words(author), words(name)
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	if len(short) < 2 {
+		return false
+	}
+	have := map[string]bool{}
+	for _, w := range long {
+		have[w] = true
+	}
+	for _, w := range short {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
+}
+
+func words(s string) []string {
+	var out []string
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		if len(w) > 1 {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// LastCommentIsMine reports that the newest comment was written by the signed-in user.
+func LastCommentIsMine(it Item) bool {
+	if len(it.Thread) == 0 {
+		return false
+	}
+	return it.Thread[len(it.Thread)-1].Mine
 }
 
 // Note is one message in a request's thread.
@@ -69,6 +148,8 @@ type Note struct {
 	Author string
 	At     time.Time
 	Body   string
+	// Mine is set when Author is the signed-in user.
+	Mine bool
 }
 
 // Suggestion is an AI priority and category.
@@ -136,7 +217,7 @@ func (f Filter) Match(it Item) bool {
 	} else if !matchList(f.Priority, it.Priority) {
 		return false
 	}
-	if !matchList(f.Category, it.Category) {
+	if !matchList(CanonicalCategory(f.Category), CanonicalCategory(it.Category)) {
 		return false
 	}
 	return true
@@ -160,10 +241,12 @@ func CanonicalCategory(s string) string {
 	s = strings.TrimSpace(s)
 	switch strings.ToLower(s) {
 	case "software", "software install", "software/install", "install":
-		return "software/install"
+		return "software"
 	case "ai", "ai tooling", "ai-tooling":
 		return "AI tooling"
-	case "onboarding", "access", "hardware", "network", "other":
+	case "onboarding", "offboarding", "onboarding/offboarding", "onboarding / offboarding":
+		return "onboarding/offboarding"
+	case "access", "hardware", "network", "other":
 		return strings.ToLower(s)
 	default:
 		for _, c := range Categories {

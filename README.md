@@ -88,14 +88,14 @@ go build -o anvil.exe .\cmd\anvil
 
 PowerShell 5.1 has no `&&`. Run each line on its own.
 
-For one PowerShell session, without saving the token:
+For one PowerShell session, the environment variable is used even when a token is already saved:
 
 ```powershell
 $env:ANVIL_FAI_TOKEN = "paste-once"
 anvil doctor
 ```
 
-Prefer `anvil auth login`. A process started from that window can see the environment variable. Remove a stored token with `anvil auth logout`, or delete `anvil:fai-token` in Credential Manager.
+Prefer `anvil auth login`. When `ANVIL_FAI_TOKEN` is set, that value is the one anvil uses for the process. Remove a stored token with `anvil auth logout`, or delete `anvil:fai-token` in Credential Manager. `anvil auth login --dry-run` and `anvil auth logout --dry-run` do not change the credential store.
 
 ## macOS and Linux
 
@@ -105,7 +105,7 @@ anvil auth login
 anvil doctor
 ```
 
-Or `go build -o anvil ./cmd/anvil`. The token goes in the macOS Keychain or the Linux Secret Service (same service `anvil`, account `fai-token`). If the Secret Service is not running, set `ANVIL_FAI_TOKEN` for the session. `$EDITOR` falls back to `vi`.
+Or `go build -o anvil ./cmd/anvil`. The token goes in the macOS Keychain or the Linux Secret Service (same service `anvil`, account `fai-token`). `ANVIL_FAI_TOKEN` overrides the saved token for that process. `$EDITOR` falls back to `vi`.
 
 ## Config
 
@@ -117,7 +117,7 @@ Settings live in the user config directory from `os.UserConfigDir`, in a folder 
 | Linux | `$XDG_CONFIG_HOME/anvil` or `~/.config/anvil` |
 | macOS | `~/Library/Application Support/anvil` |
 
-`state.json` in that folder stores triage results and status overrides. It has no secrets. `ANVIL_CONFIG_DIR` overrides the directory. `ANVIL_FAI_URL` overrides the endpoint.
+`state.json` in that folder stores triage results and status overrides. It has no secrets. `ANVIL_CONFIG_DIR` overrides the directory. `ANVIL_FAI_URL` overrides the endpoint. The URL has to be `https`. A host other than `foundryai.groupondev.com` prints a warning. `http://127.0.0.1` is accepted only for a local mock.
 
 ```json
 {
@@ -157,7 +157,7 @@ anvil status asana:9001 completed
 anvil doctor
 ```
 
-`anvil solve` opens the draft in the editor, then asks `Send this reply? [y/N]`. Enter means no. `anvil status` saves the local status, then asks before it touches the source. `--yes` is the explicit confirmation for a script.
+`anvil solve` prints the full reply, then asks `Send this reply? [y/N]`. Enter means no. From a pipe, including Git Bash mintty, anvil does not send an unseen draft. A script sends with `--body-file reply.txt --yes`. `anvil status` saves the local status, then asks before it touches the source. `--yes` is the explicit confirmation for a script. A saved status stops overriding the source once that source's status changes.
 
 Statuses are only `pending`, `needs-revision`, and `completed`. A local override wins over the source. Jira maps Done, Closed, Resolved, and status category `done` to completed, and reopened, needs revision, or waiting-for-customer style names to needs-revision. Asana maps `changes_requested` to needs-revision and a completed task to completed. Gmail maps INBOX or UNREAD to pending. Google Chat has no status; the local value is the one anvil keeps.
 
@@ -190,9 +190,9 @@ This environment can reach FAI's documentation and `whoami` (credential `stack_p
 
 **Gmail fields.** `search_threads` takes `query`, `pageSize`, and `view`. `get_message` takes `messageId` and `messageFormat`. `update_message_labels` takes `messageId` plus `addLabelIds` or `removeLabelIds` (`INBOX` and `UNREAD` are the system ids). `label_message` is checked by doctor and is not called. Chat has no remote status.
 
-**Replies.** `anvil solve` asks the Cursor CLI to draft, then opens the draft in the editor. The command is `agent --print --mode ask --output-format text --trust`, run in an empty temporary folder so it does not read or edit a project. Ask mode does not write files. anvil removes `ANVIL_FAI_TOKEN` from that process. Nothing is sent until the `y/N` confirmation, and the send still goes through FoundryAI. If the CLI is missing or not logged in, anvil leaves a greeting you can finish by hand.
+**Replies.** `anvil solve` sends the task text to the Cursor CLI and asks for the reply. The command is `agent --print --output-format text --trust`, run in a temporary directory so it does not read or edit a project. The task is in the prompt. anvil removes `ANVIL_FAI_TOKEN` from that process. Nothing is sent until the `y/N` confirmation, and the send still goes through FoundryAI. If the CLI is missing, not logged in, or asks for the task again, anvil leaves a greeting you can finish by hand.
 
-Set `draft_with` to `fai`, or `ANVIL_DRAFT=fai`, to draft with FoundryAI `agent_ask` instead. That call uses `prompt`, `timeout_s`, and an empty slug (the default agent). If it comes back with `job_id` and no `answer`, anvil makes one `agent_job_get` call. The sandbox pool on this connection is capped (`docker_max_total_sandboxes`, 20 of 20), so a new chat is often refused. anvil stops calling it after the first failure of that kind.
+Set `draft_with` to `fai`, or `ANVIL_DRAFT=fai`, to draft with FoundryAI `agent_ask` instead. That call uses `prompt`, `timeout_s`, and an empty slug (the default agent). If it comes back with `job_id` and no `answer`, anvil polls `agent_job_get`. The server keeps at most 20 chat sandboxes, shared by everyone. A finished run still holds its sandbox for about a minute, and a call is refused when all 20 are busy. anvil retries that `docker_max_total_sandboxes` error five times, waiting 10, 20, 40, then 80 seconds. Other failures are not retried. Priority suggestions in the app are local and do not call `agent_ask`.
 
 **Priority.** Triage still asks FoundryAI. When that call fails, pick the priority and category by hand.
 

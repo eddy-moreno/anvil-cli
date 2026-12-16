@@ -88,17 +88,17 @@ func (m *Mem) Delete(service, user string) error {
 }
 
 // Resolve returns the token and where it came from.
-// The credential store wins. ANVIL_FAI_TOKEN is the fallback.
+// ANVIL_FAI_TOKEN overrides a token saved in the credential store.
 func Resolve(r Ring) (token, source string, err error) {
+	if env := strings.TrimSpace(os.Getenv(EnvVar)); env != "" {
+		return env, EnvVar, nil
+	}
 	if r != nil {
 		tok, getErr := r.Get(Service, Account)
 		if getErr == nil && strings.TrimSpace(tok) != "" {
 			return strings.TrimSpace(tok), "credential store", nil
 		}
 		err = getErr
-	}
-	if env := strings.TrimSpace(os.Getenv(EnvVar)); env != "" {
-		return env, EnvVar, nil
 	}
 	if err != nil && !errors.Is(err, keyring.ErrNotFound) {
 		return "", "", fmt.Errorf("credential store: %w", err)

@@ -16,5 +16,6 @@ type API interface {
 	Send(ctx context.Context, it model.Item, body string) error
 	SetStatus(ctx context.Context, it model.Item, st model.Status, remote bool) error
 	Doctor(ctx context.Context) (string, error)
+	Ask(ctx context.Context, question string) (string, error)
 	SaveToken(token string) error
 }

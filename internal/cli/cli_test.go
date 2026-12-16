@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -107,6 +108,11 @@ func TestListSolveDoctorAndAuth(t *testing.T) {
 	if !commented(mock) {
 		t.Fatal("confirmed solve did not comment")
 	}
+	bodyAt := strings.LastIndex(out.String(), "Edited reply")
+	askAt := strings.LastIndex(out.String(), "Send this reply?")
+	if bodyAt < 0 || askAt < bodyAt {
+		t.Fatalf("reply was not printed before confirm:\n%s", out.String())
+	}
 
 	out.Reset()
 	err = Execute([]string{"doctor"}, Options{Out: &out, Err: &errb, Ring: ring})
@@ -131,6 +137,7 @@ func TestListSolveDoctorAndAuth(t *testing.T) {
 	if strings.Contains(out.String(), token) {
 		t.Fatal("login printed the token")
 	}
+	t.Setenv(secrets.EnvVar, "")
 	got, src, err := secrets.Resolve(ring)
 	if err != nil || src != "credential store" || got != token {
 		t.Fatalf("resolve %q %s %v", got, src, err)
@@ -150,6 +157,81 @@ func TestListSolveDoctorAndAuth(t *testing.T) {
 	if err != nil || !opened {
 		t.Fatal(err, opened)
 	}
+}
+
+func TestSolveWillNotSendUnseenText(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	issue := map[string]any{
+		"key": "OPS-1",
+		"fields": map[string]any{
+			"summary": "VPN access", "description": "Please enable VPN",
+			"status":   map[string]any{"name": "To Do"},
+			"reporter": map[string]any{"displayName": "Ada Lovelace"},
+			"created":  "2026-12-01T15:04:05.000+0000",
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		switch name {
+		case "whoami":
+			return map[string]any{"name": "Eddy", "credential": "user_pat"}, nil
+		case "searchJiraIssuesUsingJql":
+			return map[string]any{"issues": []any{issue}, "isLast": true}, nil
+		case "getJiraIssue":
+			return issue, nil
+		case "listJiraIssueComments":
+			return map[string]any{"comments": []any{}}, nil
+		case "agent_ask":
+			return map[string]any{"answer": "VPN is enabled."}, nil
+		case "addOrEditJiraIssueComment":
+			return map[string]any{"ok": true}, nil
+		default:
+			return map[string]any{}, nil
+		}
+	}
+	dir := t.TempDir()
+	t.Setenv("ANVIL_CONFIG_DIR", dir)
+	t.Setenv("ANVIL_FAI_URL", mock.URL)
+	t.Setenv("ANVIL_DRAFT", "fai")
+	t.Setenv(secrets.EnvVar, token)
+	ring := &secrets.Mem{}
+	var out, errb bytes.Buffer
+	err := Execute([]string{"solve", "jira:OPS-1", "--yes"}, Options{
+		Out: &out, Err: &errb, Ring: ring, In: strings.NewReader(""),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if commented(mock) || !strings.Contains(out.String(), "Not sent") || !strings.Contains(out.String(), "VPN is enabled.") {
+		t.Fatalf("unseen send\n%s", out.String())
+	}
+	body := filepathJoin(t, "reply.txt", "Hello from the file.\n")
+	out.Reset()
+	err = Execute([]string{"solve", "jira:OPS-1", "--yes", "--body-file", body}, Options{
+		Out: &out, Err: &errb, Ring: ring, In: strings.NewReader(""),
+	})
+	if err != nil {
+		t.Fatal(err, out.String())
+	}
+	if !commented(mock) {
+		t.Fatal("body file was not sent")
+	}
+	if !strings.Contains(out.String(), "Hello from the file.") {
+		t.Fatalf("file text missing\n%s", out.String())
+	}
+	if isTerminal(strings.NewReader("y\n")) {
+		t.Fatal("a pipe must not count as a terminal")
+	}
+}
+
+func filepathJoin(t *testing.T, name, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
 }
 
 func commented(m *fai.Mock) bool {

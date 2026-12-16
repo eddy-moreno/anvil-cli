@@ -25,7 +25,10 @@ type Mock struct {
 	SSE bool
 	// EchoTokenInError puts the bearer token in a 400 body.
 	EchoTokenInError bool
-	Handle           func(name string, args map[string]any) (any, error)
+	// RejectSession answers the next N tools/call requests with HTTP 400 and
+	// a body that names Mcp-Session-Id.
+	RejectSession int
+	Handle        func(name string, args map[string]any) (any, error)
 
 	mu    sync.Mutex
 	Calls []Call
@@ -130,6 +133,14 @@ func (m *Mock) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		writeResult(w, req.ID, map[string]any{"tools": tools, "nextCursor": next})
 	case "tools/call":
+		m.mu.Lock()
+		if m.RejectSession > 0 {
+			m.RejectSession--
+			m.mu.Unlock()
+			http.Error(w, "unknown Mcp-Session-Id", http.StatusBadRequest)
+			return
+		}
+		m.mu.Unlock()
 		name, _ := req.Params["name"].(string)
 		args, _ := req.Params["arguments"].(map[string]any)
 		m.mu.Lock()

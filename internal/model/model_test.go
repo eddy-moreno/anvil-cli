@@ -5,6 +5,38 @@ import (
 	"time"
 )
 
+func TestFromAuthor(t *testing.T) {
+	if !FromAuthor("Eddy Moreno", "Eddy Esequiel Moreno", "emoreno@groupon.com") {
+		t.Fatal("shorter name")
+	}
+	if !FromAuthor("Eddy Moreno <emoreno@groupon.com>", "", "emoreno@groupon.com") {
+		t.Fatal("email")
+	}
+	if FromAuthor("Grace Hopper", "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("someone else")
+	}
+	it := Item{Thread: []Note{{Author: "Ada", Body: "help"}, {Author: "Eddy", Mine: true, Body: "done"}}}
+	if !LastCommentIsMine(it) {
+		t.Fatal("last")
+	}
+}
+
+func TestFromMe(t *testing.T) {
+	eddy := Item{Requester: "Eddy Moreno", ReplyTo: "emoreno@groupon.com"}
+	if !FromMe(eddy, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("same name")
+	}
+	if !FromMe(Item{ReplyTo: "emoreno@groupon.com"}, "", "emoreno@groupon.com") {
+		t.Fatal("same email")
+	}
+	if FromMe(Item{Requester: "Eddy"}, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("first name is not enough")
+	}
+	if FromMe(Item{Requester: "Ada Lovelace", ReplyTo: "ada@groupon.com"}, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("someone else")
+	}
+}
+
 func TestSplitID(t *testing.T) {
 	src, native, err := SplitID("gchat:spaces/AAA/messages/1")
 	if err != nil || src != "gchat" || native != "spaces/AAA/messages/1" {
@@ -22,6 +54,19 @@ func TestParseStatus(t *testing.T) {
 	}
 	if _, err := ParseStatus("closed"); err == nil {
 		t.Fatal("expected error")
+	}
+}
+
+func TestOnboardingOffboarding(t *testing.T) {
+	if CanonicalCategory("onboarding") != "onboarding/offboarding" {
+		t.Fatal(CanonicalCategory("onboarding"))
+	}
+	if CanonicalCategory("offboarding") != "onboarding/offboarding" {
+		t.Fatal(CanonicalCategory("offboarding"))
+	}
+	old := Item{Source: "asana", Status: StatusPending, Category: "onboarding"}
+	if !(Filter{Category: "onboarding/offboarding"}).Match(old) {
+		t.Fatal("old onboarding should match the combined category")
 	}
 }
 
@@ -43,7 +88,7 @@ func TestFilter(t *testing.T) {
 }
 
 func TestCategoryAndSuggestion(t *testing.T) {
-	if CanonicalCategory("software") != "software/install" {
+	if CanonicalCategory("software/install") != "software" {
 		t.Fatal(CanonicalCategory("software"))
 	}
 	if CanonicalCategory("ai") != "AI tooling" {

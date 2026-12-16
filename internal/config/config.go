@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -40,6 +41,8 @@ type Config struct {
 	GChat     GChat     `json:"gchat"`
 	Tools     fai.Names `json:"tools"`
 	Sources   []string  `json:"sources,omitempty"`
+	// URLWarning is set when the host is not FoundryAI's. It is not saved.
+	URLWarning string `json:"-"`
 }
 
 // Jira holds the search anvil runs and the status names used when transitioning.
@@ -47,6 +50,9 @@ type Jira struct {
 	JQL         string            `json:"jql"`
 	MaxResults  int               `json:"max_results"`
 	StatusNames map[string]string `json:"status_names"`
+	// Site is the Jira web host. Ticket links are
+	// Site/jira/servicedesk/projects/PROJECT/issue/KEY.
+	Site string `json:"site"`
 }
 
 // Asana holds the get_my_tasks query.
@@ -91,16 +97,17 @@ func Default() Config {
 		DraftWith:   "cursor",
 		Tools:       fai.DefaultNames(),
 		Jira: Jira{
-			JQL:        `assignee = currentUser() AND resolution = Unresolved ORDER BY updated DESC`,
+			JQL:        `(assignee = currentUser() OR reporter = currentUser()) AND statusCategory != Done ORDER BY updated DESC`,
 			MaxResults: 50,
 			StatusNames: map[string]string{
 				"pending":        "To Do",
 				"needs-revision": "Needs Revision",
 				"completed":      "Done",
 			},
+			Site: "https://groupondev.atlassian.net",
 		},
 		Asana: Asana{CompletedSince: "now", Limit: 50},
-		Gmail: Gmail{Query: "in:inbox newer_than:30d", MaxResults: 20},
+		Gmail: Gmail{Query: "in:inbox newer_than:90d", MaxResults: 20},
 		GChat: GChat{PageSize: 25},
 	}
 }
@@ -158,7 +165,26 @@ func Load(dir string) (Config, error) {
 		return cfg, fmt.Errorf("draft_with must be cursor or fai")
 	}
 	cfg.Tools = fai.DefaultNames().Overlay(cfg.Tools)
+	if err := checkBaseURL(&cfg); err != nil {
+		return cfg, err
+	}
 	return cfg, nil
+}
+
+func checkBaseURL(cfg *Config) error {
+	u, err := url.Parse(strings.TrimSpace(cfg.FAIBaseURL))
+	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return fmt.Errorf("fai_base_url must be an https URL")
+	}
+	host := strings.ToLower(u.Hostname())
+	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if u.Scheme != "https" && !loopback {
+		return fmt.Errorf("fai_base_url must be https")
+	}
+	if host != "foundryai.groupondev.com" {
+		cfg.URLWarning = fmt.Sprintf("warning: fai_base_url host is %s, expected foundryai.groupondev.com", host)
+	}
+	return nil
 }
 
 // SourceOn reports whether name is enabled. An empty list enables every source.
