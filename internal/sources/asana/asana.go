@@ -167,9 +167,21 @@ func taskItem(m map[string]any) model.Item {
 		Status:       MapStatus(coerce.Bool(m["completed"]), approval),
 		NativeStatus: nativeAsana(coerce.Bool(m["completed"]), approval),
 		Body:         taskBody(m),
-		URL:          coerce.String(m["permalink_url"]),
+		URL:          taskURL(m, gid),
 		Subject:      coerce.String(m["name"]),
 	}
+}
+
+func taskURL(m map[string]any, gid string) string {
+	for _, key := range []string{"permalink_url", "permalinkUrl", "url"} {
+		if u := strings.TrimSpace(coerce.String(m[key])); u != "" {
+			return u
+		}
+	}
+	if gid == "" {
+		return ""
+	}
+	return "https://app.asana.com/0/0/" + gid
 }
 
 func taskBody(m map[string]any) string {

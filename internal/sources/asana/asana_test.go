@@ -70,12 +70,18 @@ func TestListCommentAndComplete(t *testing.T) {
 	if len(items) != 1 || items[0].ID != "asana:9001" || items[0].Requester != "Grace Hopper" {
 		t.Fatalf("%+v", items)
 	}
+	if items[0].URL != "https://app.asana.com/0/1/9001" {
+		t.Fatalf("link %q", items[0].URL)
+	}
 	got, err := src.Get(context.Background(), "9001")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Thread) != 1 || got.Body != "Need a 14 inch laptop" {
 		t.Fatalf("%+v", got)
+	}
+	if got.URL != "https://app.asana.com/0/0/9001" {
+		t.Fatalf("link %q", got.URL)
 	}
 	if err := src.Reply(context.Background(), got, "Ordered."); err != nil {
 		t.Fatal(err)

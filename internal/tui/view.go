@@ -302,8 +302,7 @@ func (m *Model) detailText() string {
 	}
 	b.WriteByte('\n')
 	if it.URL != "" {
-		b.WriteString(it.URL)
-		b.WriteByte('\n')
+		fmt.Fprintf(&b, "link %s\n", it.URL)
 	}
 	b.WriteByte('\n')
 	b.WriteString(it.Body)
@@ -349,7 +348,11 @@ func (m *Model) viewTriage() string {
 func (m *Model) viewSolve() string {
 	it := m.detail
 	var b strings.Builder
-	fmt.Fprintf(&b, "reply %s\n%s\nfrom %s\n\n", it.ID, it.Title, orDash(it.Requester))
+	fmt.Fprintf(&b, "reply %s\n%s\nfrom %s\n", it.ID, it.Title, orDash(it.Requester))
+	if it.URL != "" {
+		fmt.Fprintf(&b, "link %s\n", it.URL)
+	}
+	b.WriteByte('\n')
 	body := strings.TrimSpace(it.Body)
 	if body == "" && len(it.Thread) > 0 {
 		body = strings.TrimSpace(it.Thread[len(it.Thread)-1].Body)

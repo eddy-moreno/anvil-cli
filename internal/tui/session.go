@@ -621,7 +621,7 @@ func (m *Model) onDetail(msg detailMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	m.detail = msg.item
+	m.detail = mergeDetail(m.detail, msg.item)
 	return m, nil
 }
 

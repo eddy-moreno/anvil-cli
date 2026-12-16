@@ -124,6 +124,21 @@ func TestAskCursor(t *testing.T) {
 	}
 }
 
+func TestOpenTaskShowsAsanaLink(t *testing.T) {
+	items := sampleItems()
+	items[1].URL = "https://app.asana.com/0/1/9001"
+	f := &fakeAPI{items: items, bareGet: true}
+	m := newSess(t, f)
+	m = press(t, m, "1", "down", "o")
+	if !strings.Contains(stripANSI(m.View()), "https://app.asana.com/0/1/9001") {
+		t.Fatalf("detail dropped the link\n%s", m.View())
+	}
+	m = press(t, m, "esc", "s")
+	if !strings.Contains(stripANSI(m.View()), "https://app.asana.com/0/1/9001") {
+		t.Fatalf("reply dropped the link\n%s", m.View())
+	}
+}
+
 func TestClearTask(t *testing.T) {
 	f := &fakeAPI{items: sampleItems()}
 	m := newSess(t, f)
