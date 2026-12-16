@@ -25,7 +25,8 @@ list
   z restores the last cleared task, with the status it had before
   a text is read and a reply is prepared from it; y still confirms
   when who is you, no reply is prepared
-  t triage         s solve          u status
+  t triages Asana and Jira together, one after another
+  s solve          u status
   enter replies    o opens the request
   r refresh        esc back         q quit
   the list stays up while a refresh runs

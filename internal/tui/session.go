@@ -405,7 +405,7 @@ func (m *Model) openList(msg string) (tea.Model, tea.Cmd) {
 
 func (m *Model) openTriageQueue() (tea.Model, tea.Cmd) {
 	if len(m.items) > 0 {
-		return m.startTriage(untriaged(m.items))
+		return m.startTriage(ticketQueue(m.items))
 	}
 	m.push(scrTriage)
 	m.loading = true
@@ -420,14 +420,14 @@ func (m *Model) startTriage(queue []model.Item) (tea.Model, tea.Cmd) {
 	m.override = false
 	m.err = ""
 	if len(queue) == 0 {
-		m.note = "Nothing needs triage."
+		m.note = "Nothing in Asana or Jira needs triage."
 		if m.screen == scrTriage {
 			m.pop()
 		}
 		return m, nil
 	}
 	m.suggestion = triage.Quick(queue[0])
-	m.note = "From the title. a accepts, o changes it."
+	m.note = "Asana and Jira. From the title. a accepts, o changes it."
 	m.loading = false
 	if m.screen != scrTriage {
 		m.push(scrTriage)
@@ -489,7 +489,7 @@ func (m *Model) onList(msg listMsg) (tea.Model, tea.Cmd) {
 		m.pivot()
 	}
 	if msg.dest == scrTriage {
-		return m.startTriage(untriaged(msg.items))
+		return m.startTriage(ticketQueue(msg.items))
 	}
 	if m.note == "Refreshing..." {
 		m.note = ""
@@ -564,7 +564,7 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		if !ok {
 			return m, nil
 		}
-		return m.openTriage(it)
+		return m.openTicketTriage(it)
 	case "u":
 		it, ok := m.selected()
 		if !ok {
@@ -655,7 +655,7 @@ func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
 	case "down", "j":
 		m.detailScroll++
 	case "t":
-		return m.openTriage(m.detail)
+		return m.openTicketTriage(m.detail)
 	case "s":
 		return m.openSolve(m.detail)
 	case "u":
@@ -792,6 +792,22 @@ func (m *Model) applyShown(id string, sug model.Suggestion) {
 	}
 }
 
+func (m *Model) openTicketTriage(start model.Item) (tea.Model, tea.Cmd) {
+	q := ticketQueue(m.items)
+	if start.ID != "" {
+		for i, it := range q {
+			if it.ID == start.ID {
+				q = append(append([]model.Item{}, q[i:]...), q[:i]...)
+				break
+			}
+		}
+	}
+	if len(q) == 0 && start.ID != "" && (start.Source == "asana" || start.Source == "jira") {
+		return m.openTriage(start)
+	}
+	return m.startTriage(q)
+}
+
 func (m *Model) openTriage(it model.Item) (tea.Model, tea.Cmd) {
 	m.queue = []model.Item{it}
 	m.qpos = 0
@@ -915,7 +931,7 @@ func (m *Model) afterDecision() (tea.Model, tea.Cmd) {
 	}
 	m.loading = false
 	m.suggestion = triage.Quick(m.queue[m.qpos])
-	m.note = "From the title. a accepts, o changes it."
+	m.note = "Asana and Jira. From the title. a accepts, o changes it."
 	return m, nil
 }
 
@@ -1657,6 +1673,19 @@ func (m *Model) page() int {
 		p = 3
 	}
 	return p
+}
+
+func ticketQueue(items []model.Item) []model.Item {
+	var out []model.Item
+	for _, it := range items {
+		if it.Source != "asana" && it.Source != "jira" {
+			continue
+		}
+		if model.Untriaged(it) {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func untriaged(items []model.Item) []model.Item {

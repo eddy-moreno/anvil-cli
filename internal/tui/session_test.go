@@ -124,6 +124,31 @@ func TestAskCursor(t *testing.T) {
 	}
 }
 
+func TestTriageWalksAsanaAndJira(t *testing.T) {
+	items := sampleItems()
+	items[1].Priority = ""
+	items[1].Category = ""
+	items = append(items, model.Item{
+		ID: "gmail:1", Source: "gmail", Title: "Hello from mail", Status: model.StatusPending,
+	})
+	f := &fakeAPI{items: items}
+	m := newSess(t, f)
+	m = press(t, m, "1", "t")
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "VPN access") || strings.Contains(view, "Hello from mail") {
+		t.Fatalf("first\n%s", view)
+	}
+	m = press(t, m, "n")
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "New laptop") {
+		t.Fatalf("second\n%s", view)
+	}
+	m = press(t, m, "n")
+	if m.screen == scrTriage {
+		t.Fatalf("mail was triaged\n%s", m.View())
+	}
+}
+
 func TestFinishCompletesInTheSource(t *testing.T) {
 	items := sampleItems()
 	items[1].Source = "asana"

@@ -10,6 +10,31 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/model"
 )
 
+func TestIssueWho(t *testing.T) {
+	named := issueItem(map[string]any{
+		"key": "OPS-1",
+		"fields": map[string]any{
+			"summary":  "VPN",
+			"reporter": map[string]any{"name": "Ada Lovelace"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if named.Requester != "Ada Lovelace" {
+		t.Fatal(named.Requester)
+	}
+	assigned := issueItem(map[string]any{
+		"key": "OPS-2",
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"assignee": map[string]any{"displayName": "Grace Hopper", "emailAddress": "grace@groupon.com"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if assigned.Requester != "Grace Hopper" || assigned.ReplyTo != "grace@groupon.com" {
+		t.Fatalf("%s %s", assigned.Requester, assigned.ReplyTo)
+	}
+}
+
 func TestMapStatus(t *testing.T) {
 	if MapStatus("Waiting for support", "indeterminate") != model.StatusPending {
 		t.Fatal("pending")

@@ -234,11 +234,18 @@ func issueItem(m map[string]any) model.Item {
 		status = coerce.Map(m["status"])
 	}
 	cat := coerce.Map(status["statusCategory"])
-	reporter := coerce.Map(fields["reporter"])
-	name := coerce.String(reporter["displayName"])
-	email := coerce.String(reporter["emailAddress"])
+	name, email := person(fields["reporter"])
 	if name == "" {
-		name = email
+		name, email = person(m["reporter"])
+	}
+	if name == "" {
+		name, _ = person(fields["creator"])
+	}
+	if name == "" {
+		name, email = person(fields["assignee"])
+	}
+	if name == "" {
+		name, email = person(m["assignee"])
 	}
 	if name == "" {
 		name = "unknown"
@@ -261,6 +268,27 @@ func issueItem(m map[string]any) model.Item {
 		it.URL = u
 	}
 	return it
+}
+
+func person(v any) (name, email string) {
+	if m := coerce.Map(v); m != nil {
+		name = firstNonEmpty(coerce.String(m["displayName"]), coerce.String(m["name"]), coerce.String(m["display_name"]))
+		email = firstNonEmpty(coerce.String(m["emailAddress"]), coerce.String(m["email"]))
+		if name == "" {
+			name = email
+		}
+		return name, email
+	}
+	return strings.TrimSpace(coerce.String(v)), ""
+}
+
+func firstNonEmpty(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return strings.TrimSpace(v)
+		}
+	}
+	return ""
 }
 
 func firstString(m map[string]any, key string) string {
