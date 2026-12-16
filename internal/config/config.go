@@ -50,7 +50,8 @@ type Jira struct {
 	JQL         string            `json:"jql"`
 	MaxResults  int               `json:"max_results"`
 	StatusNames map[string]string `json:"status_names"`
-	// Site is the Jira web host. Ticket links are Site/browse/KEY.
+	// Site is the Jira web host. Ticket links are
+	// Site/jira/servicedesk/projects/PROJECT/issue/KEY.
 	Site string `json:"site"`
 }
 
@@ -103,7 +104,7 @@ func Default() Config {
 				"needs-revision": "Needs Revision",
 				"completed":      "Done",
 			},
-			Site: "https://groupon.atlassian.net",
+			Site: "https://groupondev.atlassian.net",
 		},
 		Asana: Asana{CompletedSince: "now", Limit: 50},
 		Gmail: Gmail{Query: "in:inbox newer_than:90d", MaxResults: 20},

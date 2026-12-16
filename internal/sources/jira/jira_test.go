@@ -23,8 +23,9 @@ func TestJiraBrowseLink(t *testing.T) {
 		t.Fatal(fromSelf.URL)
 	}
 	src := New(nil, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
-	linked := src.withLink(model.Item{Source: "jira", NativeID: "OPS-4"})
-	if linked.URL != "https://groupon.atlassian.net/browse/OPS-4" {
+	linked := src.withLink(model.Item{Source: "jira", NativeID: "IT-18123", URL: "https://groupon.atlassian.net/browse/IT-18123"})
+	const want = "https://groupondev.atlassian.net/jira/servicedesk/projects/IT/issue/IT-18123"
+	if linked.URL != want {
 		t.Fatal(linked.URL)
 	}
 }

@@ -162,14 +162,21 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 }
 
 func (s *Source) withLink(it model.Item) model.Item {
-	if it.URL != "" || it.NativeID == "" {
+	if it.NativeID == "" {
+		return it
+	}
+	if strings.Contains(it.URL, "/jira/servicedesk/projects/") {
 		return it
 	}
 	site := strings.TrimRight(strings.TrimSpace(s.Cfg.Site), "/")
 	if site == "" {
 		return it
 	}
-	it.URL = site + "/browse/" + it.NativeID
+	project, _, ok := strings.Cut(it.NativeID, "-")
+	if !ok || project == "" {
+		return it
+	}
+	it.URL = site + "/jira/servicedesk/projects/" + project + "/issue/" + it.NativeID
 	return it
 }
 
