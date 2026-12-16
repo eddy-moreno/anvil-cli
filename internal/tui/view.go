@@ -20,6 +20,7 @@ list
   / filter         left/right choose a field, up/down changes it
   1-4 set priority    c cycles category and saves it
   g arranges the list by date, then category, then status
+  f marks the task completed in Asana or Jira, after you confirm
   x clears the selected task (completed locally, source unchanged)
   z restores the last cleared task, with the status it had before
   a text is read and a reply is prepared from it; y still confirms
@@ -165,10 +166,10 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "enter reply  g arrange  x clear  z undo  1-4 pri  esc back  q quit"
+			s = "f done  enter reply  g arrange  x clear  z undo  1-4 pri  esc back"
 		}
 	case scrDetail:
-		s = "up/down scroll  t triage  s solve  u status  x clear  esc back  q quit"
+		s = "f done  s solve  u status  x clear  esc back  q quit"
 	case scrTriage:
 		if m.override {
 			s = "left/right change  up/down row  enter save  esc cancel"

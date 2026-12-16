@@ -314,6 +314,10 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 				fmt.Fprintln(cmd.OutOrStdout(), "This request is from you. No reply was prepared.")
 				return nil
 			}
+			if model.LastCommentIsMine(it) {
+				fmt.Fprintln(cmd.OutOrStdout(), "The last comment is yours. No reply was prepared.")
+				return nil
+			}
 			supplied := strings.TrimSpace(bodyFile) != ""
 			var body string
 			if supplied {

@@ -29,6 +29,10 @@ var ErrAgentChat = errors.New("foundryai agent chat is unavailable from this con
 // is still usable.
 var ErrCursor = errors.New("cursor could not draft a reply")
 
+// ErrNothingNew means the newest comment is the signed-in user's, so there
+// is no one else to reply to.
+var ErrNothingNew = errors.New("the last comment is yours")
+
 // Priorities the triage engine is allowed to store.
 var Priorities = []string{"P1", "P2", "P3", "P4"}
 
@@ -87,11 +91,65 @@ func FromMe(it Item, name, email string) bool {
 	return false
 }
 
+// FromAuthor reports whether a comment author is the signed-in user.
+// Two names match when the shorter one's words all appear in the longer one,
+// so "Eddy Moreno" matches "Eddy Esequiel Moreno".
+func FromAuthor(author, name, email string) bool {
+	author = strings.TrimSpace(author)
+	if author == "" || strings.EqualFold(author, "unknown") {
+		return false
+	}
+	email = strings.ToLower(strings.TrimSpace(email))
+	if email != "" && strings.Contains(strings.ToLower(author), email) {
+		return true
+	}
+	if name != "" && strings.EqualFold(strings.TrimSpace(name), author) {
+		return true
+	}
+	short, long := words(author), words(name)
+	if len(short) > len(long) {
+		short, long = long, short
+	}
+	if len(short) < 2 {
+		return false
+	}
+	have := map[string]bool{}
+	for _, w := range long {
+		have[w] = true
+	}
+	for _, w := range short {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
+}
+
+func words(s string) []string {
+	var out []string
+	for _, w := range strings.Fields(strings.ToLower(s)) {
+		if len(w) > 1 {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// LastCommentIsMine reports that the newest comment was written by the signed-in user.
+func LastCommentIsMine(it Item) bool {
+	if len(it.Thread) == 0 {
+		return false
+	}
+	return it.Thread[len(it.Thread)-1].Mine
+}
+
 // Note is one message in a request's thread.
 type Note struct {
 	Author string
 	At     time.Time
 	Body   string
+	// Mine is set when Author is the signed-in user.
+	Mine bool
 }
 
 // Suggestion is an AI priority and category.

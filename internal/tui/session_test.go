@@ -124,6 +124,38 @@ func TestAskCursor(t *testing.T) {
 	}
 }
 
+func TestFinishCompletesInTheSource(t *testing.T) {
+	items := sampleItems()
+	items[1].Source = "asana"
+	f := &fakeAPI{items: items}
+	m := newSess(t, f)
+	m = press(t, m, "1", "down", "f")
+	if !strings.Contains(m.note, "completed in asana") {
+		t.Fatalf("note %q", m.note)
+	}
+	m = press(t, m, "y")
+	if len(f.status) != 1 || !f.status[0].remote || f.status[0].status != model.StatusCompleted || f.status[0].id != "asana:9001" {
+		t.Fatalf("status %#v", f.status)
+	}
+	if !strings.Contains(m.note, "Completed in asana") {
+		t.Fatalf("note %q", m.note)
+	}
+}
+
+func TestNoReplyToOwnComment(t *testing.T) {
+	items := sampleItems()
+	items[0].Thread = []model.Note{
+		{Author: "Ada Lovelace", Body: "Please enable VPN"},
+		{Author: "Eddy Moreno", Body: "VPN is enabled.", Mine: true},
+	}
+	f := &fakeAPI{items: items, draft: "replying to myself"}
+	m := newSess(t, f)
+	m = press(t, m, "1", "s")
+	if strings.Contains(m.draft, "replying to myself") || !strings.Contains(m.note, "last comment is yours") {
+		t.Fatalf("draft %q note %q", m.draft, m.note)
+	}
+}
+
 func TestOpenTaskShowsAsanaLink(t *testing.T) {
 	items := sampleItems()
 	items[1].URL = "https://app.asana.com/0/1/9001"

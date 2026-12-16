@@ -57,6 +57,13 @@ type App struct {
 // aiDownFor is how long a failed agent chat stays skipped before anvil tries again.
 const aiDownFor = 3 * time.Minute
 
+func markPeople(it *model.Item, name, email string) {
+	it.Mine = model.FromMe(*it, name, email)
+	for i := range it.Thread {
+		it.Thread[i].Mine = model.FromAuthor(it.Thread[i].Author, name, email)
+	}
+}
+
 func (a *App) identity(ctx context.Context, c *fai.Client) (string, string) {
 	a.mu.Lock()
 	if a.selfOK {
@@ -278,7 +285,7 @@ func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string,
 		}
 		name, email := a.identity(ctx, c)
 		for i := range items {
-			items[i].Mine = model.FromMe(items[i], name, email)
+			markPeople(&items[i], name, email)
 		}
 		return nil
 	})
@@ -304,7 +311,7 @@ func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
 		}
 		it = got
 		name, email := a.identity(ctx, c)
-		it.Mine = model.FromMe(it, name, email)
+		markPeople(&it, name, email)
 		return nil
 	})
 	if err != nil {
@@ -338,6 +345,9 @@ func (a *App) Suggest(ctx context.Context, it model.Item) (model.Suggestion, err
 // FoundryAI. draft_with "fai" uses agent_ask instead. A failure still
 // returns a starter the user can edit.
 func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
+	if model.LastCommentIsMine(it) {
+		return "", model.ErrNothingNew
+	}
 	if a.usesCursor() {
 		return a.draftCursor(ctx, it)
 	}

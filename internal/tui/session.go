@@ -79,6 +79,7 @@ type Model struct {
 	arrange    arrangeMode
 	cleared    map[string]bool
 	clearedLog []model.Item
+	finishID   string
 	field      int
 
 	detail       model.Item
@@ -224,6 +225,12 @@ type tokenMsg struct {
 	gen int
 	err error
 }
+type finishMsg struct {
+	gen    int
+	id     string
+	source string
+	err    error
+}
 type clearedMsg struct {
 	id  string
 	err error
@@ -269,6 +276,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onToken(msg)
 	case clearedMsg:
 		return m.onCleared(msg)
+	case finishMsg:
+		return m.onFinish(msg)
 	case restoredMsg:
 		return m.onRestored(msg)
 	case editedMsg:
@@ -511,6 +520,17 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		return m.cycleCategory()
 	case "z":
 		return m.restoreCleared()
+	case "f":
+		return m.askFinish()
+	case "y":
+		if m.finishID != "" {
+			return m.confirmFinish()
+		}
+	case "n":
+		if m.finishID != "" {
+			m.finishID = ""
+			m.note = "Left it open."
+		}
 	case "enter", "s":
 		it, ok := m.selected()
 		if !ok {
@@ -640,9 +660,85 @@ func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
 		return m.openSolve(m.detail)
 	case "u":
 		return m.openStatus(m.detail)
+	case "f":
+		return m.askFinish()
+	case "y":
+		if m.finishID != "" {
+			return m.confirmFinish()
+		}
+	case "n":
+		if m.finishID != "" {
+			m.finishID = ""
+			m.note = "Left it open."
+		}
 	case "esc":
+		m.finishID = ""
 		m.pop()
 	}
+	return m, nil
+}
+
+func (m *Model) askFinish() (tea.Model, tea.Cmd) {
+	var it model.Item
+	var ok bool
+	if m.screen == scrList {
+		it, ok = m.selected()
+	} else if m.detail.ID != "" {
+		it, ok = m.detail, true
+	}
+	if !ok {
+		return m, nil
+	}
+	m.finishID = it.ID
+	m.detail = it
+	title := it.Title
+	if title == "" {
+		title = it.ID
+	}
+	m.note = "Mark \"" + title + "\" completed in " + it.Source + "? y confirms. n cancels."
+	return m, nil
+}
+
+func (m *Model) confirmFinish() (tea.Model, tea.Cmd) {
+	it := m.detail
+	if it.ID != m.finishID {
+		for _, row := range m.items {
+			if row.ID == m.finishID {
+				it = row
+				break
+			}
+		}
+	}
+	m.finishID = ""
+	if it.ID == "" {
+		return m, nil
+	}
+	m.detail = it
+	if m.dry {
+		m.note = "dry-run: it was not completed in " + it.Source
+		return m, nil
+	}
+	m.loading = true
+	m.loadMsg = "Completing in " + it.Source + "..."
+	gen := m.bump()
+	return m, func() tea.Msg {
+		err := m.api.SetStatus(context.Background(), it, model.StatusCompleted, true)
+		return finishMsg{gen: gen, id: it.ID, source: it.Source, err: err}
+	}
+}
+
+func (m *Model) onFinish(msg finishMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		return m, nil
+	}
+	m.detail.ID = msg.id
+	m.applyLocalStatus(model.StatusCompleted)
+	m.note = "Completed in " + msg.source + "."
 	return m, nil
 }
 
@@ -891,6 +987,9 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 		if got, err := m.api.Get(context.Background(), it.ID); err == nil {
 			full = mergeDetail(it, got)
 		}
+		if model.LastCommentIsMine(full) {
+			return draftMsg{gen: gen, item: full, err: model.ErrNothingNew}
+		}
 		text, err := m.api.Draft(context.Background(), full)
 		return draftMsg{gen: gen, item: full, text: text, err: err}
 	}
@@ -902,6 +1001,12 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 	}
 	m.loading = false
 	m.detail = msg.item
+	if errors.Is(msg.err, model.ErrNothingNew) {
+		m.err = ""
+		m.draft = ""
+		m.note = "The last comment is yours, from " + msg.item.Thread[len(msg.item.Thread)-1].Author + ". Nothing new to reply to."
+		return m, nil
+	}
 	if errors.Is(msg.err, model.ErrAgentChat) || errors.Is(msg.err, model.ErrCursor) {
 		m.err = ""
 		if errors.Is(msg.err, model.ErrCursor) {

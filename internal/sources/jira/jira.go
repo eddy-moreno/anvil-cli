@@ -48,21 +48,53 @@ func MapStatus(name, categoryKey string) model.Status {
 }
 
 func (s *Source) List(ctx context.Context) ([]model.Item, error) {
+	items, err := s.search(ctx, s.Cfg.JQL)
+	if err == nil && len(items) > 0 {
+		return items, nil
+	}
+	// A narrow JQL, or one this Jira rejects, comes back empty or as an error.
+	// The fallback is the signed-in user's own open and recent issues.
+	alt := `assignee = currentUser() OR reporter = currentUser() ORDER BY updated DESC`
+	if strings.TrimSpace(s.Cfg.JQL) == alt {
+		return items, err
+	}
+	more, err2 := s.search(ctx, alt)
+	if err2 != nil {
+		if err != nil {
+			return nil, err
+		}
+		return items, nil
+	}
+	if len(more) > 0 || err != nil {
+		return more, nil
+	}
+	return items, nil
+}
+
+func (s *Source) search(ctx context.Context, jql string) ([]model.Item, error) {
 	max := config.Limit(s.Cfg.MaxResults, 50, 100)
 	var all []model.Item
 	pageToken := ""
 	for page := 0; page < 5; page++ {
 		args := map[string]any{
 			"cloudId":               s.Cloud,
-			"jql":                   s.Cfg.JQL,
+			"jql":                   jql,
 			"maxResults":            max,
-			"fields":                []string{"summary", "description", "status", "reporter", "created", "priority", "updated"},
+			"fields":                []string{"summary", "description", "status", "reporter", "assignee", "created", "priority", "updated"},
 			"responseContentFormat": "markdown",
 		}
 		if pageToken != "" {
 			args["nextPageToken"] = pageToken
 		}
 		raw, err := s.Client.Call(ctx, s.Names.JiraSearch, args)
+		if err != nil && page == 0 && pageToken == "" {
+			// Some Jira tools reject the fields list. Ask again with just the query.
+			raw, err = s.Client.Call(ctx, s.Names.JiraSearch, map[string]any{
+				"cloudId":    s.Cloud,
+				"jql":        jql,
+				"maxResults": max,
+			})
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -149,9 +181,25 @@ func (s *Source) SetStatus(ctx context.Context, item model.Item, status model.St
 }
 
 func parseIssues(raw json.RawMessage) ([]model.Item, string, bool, error) {
-	items, root, err := coerce.Items(raw, "issues", "data")
+	items, root, err := coerce.Items(raw, "issues", "data", "values", "results")
 	if err != nil {
 		return nil, "", false, err
+	}
+	if len(items) == 0 {
+		for _, key := range []string{"data", "result", "results"} {
+			nested := coerce.Map(root[key])
+			if nested == nil {
+				continue
+			}
+			if s, ok := nested["issues"].([]any); ok {
+				items = s
+				break
+			}
+			if s, ok := nested["values"].([]any); ok {
+				items = s
+				break
+			}
+		}
 	}
 	if items == nil {
 		if _, ok := root["key"]; ok {

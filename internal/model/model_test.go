@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+func TestFromAuthor(t *testing.T) {
+	if !FromAuthor("Eddy Moreno", "Eddy Esequiel Moreno", "emoreno@groupon.com") {
+		t.Fatal("shorter name")
+	}
+	if !FromAuthor("Eddy Moreno <emoreno@groupon.com>", "", "emoreno@groupon.com") {
+		t.Fatal("email")
+	}
+	if FromAuthor("Grace Hopper", "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("someone else")
+	}
+	it := Item{Thread: []Note{{Author: "Ada", Body: "help"}, {Author: "Eddy", Mine: true, Body: "done"}}}
+	if !LastCommentIsMine(it) {
+		t.Fatal("last")
+	}
+}
+
 func TestFromMe(t *testing.T) {
 	eddy := Item{Requester: "Eddy Moreno", ReplyTo: "emoreno@groupon.com"}
 	if !FromMe(eddy, "Eddy Moreno", "emoreno@groupon.com") {

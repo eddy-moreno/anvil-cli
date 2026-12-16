@@ -2,6 +2,7 @@ package jira
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/eddy-moreno/anvil-cli/internal/config"
@@ -102,6 +103,42 @@ func TestListGetReplyTransition(t *testing.T) {
 	}
 	if !sawComment || !sawTransition {
 		t.Fatalf("comment %v transition %v", sawComment, sawTransition)
+	}
+}
+
+func TestListUsesFallbackAndNestedIssues(t *testing.T) {
+	const token = "anvil-test-token"
+	mock := fai.NewMock(token)
+	defer mock.Close()
+	issue := map[string]any{
+		"key": "OPS-9",
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"status":   map[string]any{"name": "To Do"},
+			"reporter": map[string]any{"displayName": "Ada Lovelace"},
+		},
+	}
+	mock.Handle = func(name string, args map[string]any) (any, error) {
+		if name != "searchJiraIssuesUsingJql" {
+			return map[string]any{}, nil
+		}
+		jql, _ := args["jql"].(string)
+		if strings.Contains(jql, "statusCategory") {
+			return nil, context.DeadlineExceeded
+		}
+		return map[string]any{"data": map[string]any{"issues": []any{issue}}}, nil
+	}
+	client, err := fai.Dial(context.Background(), mock.URL, token, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := New(client, fai.DefaultNames(), config.DefaultCloudID, config.Default().Jira)
+	items, err := src.List(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(items) != 1 || items[0].ID != "jira:OPS-9" {
+		t.Fatalf("%+v", items)
 	}
 }
 
