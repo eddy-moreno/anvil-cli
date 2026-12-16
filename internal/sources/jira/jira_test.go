@@ -53,6 +53,20 @@ func TestIssueWho(t *testing.T) {
 	if reported.Requester != "Ada Lovelace" || reported.ReplyTo != "ada@groupon.com" {
 		t.Fatalf("reporter %s %s", reported.Requester, reported.ReplyTo)
 	}
+	pascal := issueItem(map[string]any{
+		"key": "OPS-3",
+		"renderedFields": map[string]any{
+			"reporter": map[string]any{"DisplayName": "Grace Hopper"},
+		},
+		"fields": map[string]any{
+			"summary":  "Badge",
+			"reporter": map[string]any{"accountId": "5b10ac8d82e05b22cc7d4ef5"},
+			"status":   map[string]any{"name": "To Do"},
+		},
+	})
+	if pascal.Requester != "Grace Hopper" {
+		t.Fatal(pascal.Requester)
+	}
 }
 
 func TestMapStatus(t *testing.T) {

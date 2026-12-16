@@ -19,14 +19,24 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 	mock.Handle = func(name string, args map[string]any) (any, error) {
 		switch name {
 		case "search_messages":
-			return map[string]any{"messages": []any{map[string]any{
-				"name":       "spaces/AAA/messages/1",
-				"text":       "Need a laptop",
-				"createTime": "2026-12-01T15:04:05Z",
-				"sender":     map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
-				"space":      map[string]any{"name": "spaces/AAA", "displayName": "IT Help"},
-				"thread":     map[string]any{"name": "spaces/AAA/threads/T1"},
-			}}}, nil
+			return map[string]any{"messages": []any{
+				map[string]any{
+					"name":       "spaces/AAA/messages/1",
+					"text":       "Room chatter",
+					"createTime": "2026-12-01T15:04:05Z",
+					"sender":     map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
+					"space":      map[string]any{"name": "spaces/AAA", "displayName": "IT Help", "spaceType": "SPACE"},
+					"thread":     map[string]any{"name": "spaces/AAA/threads/T1"},
+				},
+				map[string]any{
+					"name":       "spaces/BBB/messages/2",
+					"text":       "Need a laptop",
+					"createTime": "2026-12-01T16:04:05Z",
+					"sender":     map[string]any{"displayName": "Ada Lovelace", "email": "ada@groupon.com"},
+					"space":      map[string]any{"name": "spaces/BBB", "spaceType": "DIRECT_MESSAGE"},
+					"thread":     map[string]any{"name": "spaces/BBB/threads/T2"},
+				},
+			}}, nil
 		case "send_message":
 			return map[string]any{"ok": true}, nil
 		default:
@@ -43,8 +53,11 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 1 || items[0].ID != "gchat:spaces/AAA/messages/1" || items[0].Space != "spaces/AAA" {
+	if len(items) != 1 || items[0].ID != "gchat:spaces/BBB/messages/2" || items[0].Space != "spaces/BBB" {
 		t.Fatalf("%+v", items)
+	}
+	if strings.Contains(items[0].Title, "Room") {
+		t.Fatal("space message was listed")
 	}
 	if err := src.Reply(context.Background(), items[0], "On the way."); err != nil {
 		t.Fatal(err)
@@ -54,7 +67,7 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 	}
 	var sent bool
 	for _, call := range mock.Calls {
-		if call.Name == "send_message" && call.Args["messageText"] == "On the way." && call.Args["conversationId"] == "spaces/AAA" && call.Args["threadId"] == "spaces/AAA/threads/T1" {
+		if call.Name == "send_message" && call.Args["messageText"] == "On the way." && call.Args["conversationId"] == "spaces/BBB" && call.Args["threadId"] == "spaces/BBB/threads/T2" {
 			sent = true
 		}
 	}

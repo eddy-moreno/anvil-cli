@@ -112,7 +112,7 @@ func parseMessages(raw []byte) ([]model.Item, error) {
 	var out []model.Item
 	for _, e := range items {
 		m := coerce.Map(e)
-		if m == nil {
+		if m == nil || fromSpace(m) {
 			continue
 		}
 		out = append(out, messageItem(m))
@@ -184,6 +184,33 @@ func messageItem(m map[string]any) model.Item {
 		it.Thread = []model.Note{{Author: who, At: when, Body: text}}
 	}
 	return it
+}
+
+// fromSpace reports a room or a group chat. Direct messages stay in the list.
+func fromSpace(m map[string]any) bool {
+	space := coerce.Map(m["space"])
+	kind := strings.ToUpper(strings.TrimSpace(first(
+		coerce.String(space["spaceType"]),
+		coerce.String(space["type"]),
+		coerce.String(m["spaceType"]),
+		coerce.String(m["type"]),
+	)))
+	switch kind {
+	case "DIRECT_MESSAGE", "DM":
+		return false
+	case "SPACE", "ROOM", "GROUP_CHAT", "GROUP":
+		return true
+	}
+	return strings.TrimSpace(coerce.String(space["displayName"])) != ""
+}
+
+func first(vals ...string) string {
+	for _, v := range vals {
+		if strings.TrimSpace(v) != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 func conversationOf(id string) string {

@@ -80,7 +80,7 @@ func (s *Source) search(ctx context.Context, jql string) ([]model.Item, error) {
 			"cloudId":               s.Cloud,
 			"jql":                   jql,
 			"maxResults":            max,
-			"fields":                []string{"summary", "description", "status", "reporter", "assignee", "created", "priority", "updated"},
+			"fields":                jiraFieldList,
 			"responseContentFormat": "markdown",
 		}
 		if pageToken != "" {
@@ -121,7 +121,7 @@ func (s *Source) Get(ctx context.Context, nativeID string) (model.Item, error) {
 	raw, err := s.Client.Call(ctx, s.Names.JiraGet, map[string]any{
 		"cloudId":               s.Cloud,
 		"issueIdOrKey":          nativeID,
-		"fields":                []string{"summary", "description", "status", "reporter", "created", "priority"},
+		"fields":                jiraFieldList,
 		"responseContentFormat": "markdown",
 	})
 	if err != nil {
@@ -249,16 +249,7 @@ func issueItem(m map[string]any) model.Item {
 		status = coerce.Map(m["status"])
 	}
 	cat := coerce.Map(status["statusCategory"])
-	name, email := person(fields["reporter"])
-	if name == "" {
-		name, email = person(m["reporter"])
-	}
-	if name == "" {
-		name, email = person(fields["creator"])
-	}
-	if name == "" {
-		name, email = person(m["creator"])
-	}
+	name, email := reporterOf(m)
 	if name == "" {
 		name = "unknown"
 	}
@@ -300,10 +291,57 @@ func jiraLink(m map[string]any, key string) string {
 	return ""
 }
 
+const jiraFieldList = "summary,description,status,reporter,creator,assignee,created,priority,updated"
+
+func reporterOf(issue map[string]any) (name, email string) {
+	fields := coerce.Map(issue["fields"])
+	rendered := coerce.Map(issue["renderedFields"])
+	if rendered == nil && fields != nil {
+		rendered = coerce.Map(fields["renderedFields"])
+	}
+	for _, src := range []map[string]any{fields, issue, rendered} {
+		if src == nil {
+			continue
+		}
+		for _, key := range []string{"reporter", "Reporter", "creator", "Creator"} {
+			if n, e := person(src[key]); n != "" && !accountID(n) {
+				return n, e
+			}
+		}
+	}
+	return "", ""
+}
+
+func accountID(s string) bool {
+	if strings.ContainsAny(s, " @") {
+		return false
+	}
+	return len(s) >= 20
+}
+
 func person(v any) (name, email string) {
+	if list, ok := v.([]any); ok {
+		for _, one := range list {
+			if n, e := person(one); n != "" {
+				return n, e
+			}
+		}
+		return "", ""
+	}
 	if m := coerce.Map(v); m != nil {
-		name = firstNonEmpty(coerce.String(m["displayName"]), coerce.String(m["name"]), coerce.String(m["display_name"]))
-		email = firstNonEmpty(coerce.String(m["emailAddress"]), coerce.String(m["email"]))
+		if nested := coerce.Map(m["user"]); nested != nil {
+			if n, e := person(nested); n != "" {
+				return n, e
+			}
+		}
+		name = firstNonEmpty(
+			coerce.String(m["displayName"]),
+			coerce.String(m["DisplayName"]),
+			coerce.String(m["publicName"]),
+			coerce.String(m["name"]),
+			coerce.String(m["display_name"]),
+		)
+		email = firstNonEmpty(coerce.String(m["emailAddress"]), coerce.String(m["email"]), coerce.String(m["EmailAddress"]))
 		if name == "" {
 			name = email
 		}
