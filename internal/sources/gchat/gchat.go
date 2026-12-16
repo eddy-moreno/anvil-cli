@@ -186,7 +186,8 @@ func messageItem(m map[string]any) model.Item {
 	return it
 }
 
-// fromSpace reports a room or a group chat. Direct messages stay in the list.
+// fromSpace reports a Chat space. A message stays only when Chat says it is
+// a direct message. Search results often omit the type, and those are spaces.
 func fromSpace(m map[string]any) bool {
 	space := coerce.Map(m["space"])
 	kind := strings.ToUpper(strings.TrimSpace(first(
@@ -198,10 +199,9 @@ func fromSpace(m map[string]any) bool {
 	switch kind {
 	case "DIRECT_MESSAGE", "DM":
 		return false
-	case "SPACE", "ROOM", "GROUP_CHAT", "GROUP":
+	default:
 		return true
 	}
-	return strings.TrimSpace(coerce.String(space["displayName"])) != ""
 }
 
 func first(vals ...string) string {

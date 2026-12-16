@@ -29,6 +29,12 @@ func TestSearchSendAndNoStatus(t *testing.T) {
 					"thread":     map[string]any{"name": "spaces/AAA/threads/T1"},
 				},
 				map[string]any{
+					"name":   "spaces/CCC/messages/3",
+					"text":   "Unlabeled space",
+					"sender": map[string]any{"displayName": "Grace Hopper"},
+					"space":  map[string]any{"name": "spaces/CCC"},
+				},
+				map[string]any{
 					"name":       "spaces/BBB/messages/2",
 					"text":       "Need a laptop",
 					"createTime": "2026-12-01T16:04:05Z",
