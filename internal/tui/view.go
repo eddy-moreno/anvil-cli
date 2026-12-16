@@ -17,7 +17,10 @@ list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
   1-4 set priority    c cycles category and saves it
+  g groups the list by category
+  x clears the notices at the top
   t triage         s solve          u status
+  enter replies    o opens the request
   r refresh        esc back         q quit
   the list stays up while a refresh runs
 
@@ -149,7 +152,7 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "enter reply  o open  1-4 priority  c category  t triage  esc back  q quit"
+			s = "enter reply  g category  x clear  1-4 pri  esc back  q quit"
 		}
 	case scrDetail:
 		s = "up/down scroll  t triage  s solve  u status  esc back  q quit"
@@ -197,7 +200,19 @@ func (m *Model) viewList() string {
 	if end > len(vis) {
 		end = len(vis)
 	}
+	prev := ""
 	for i := m.top; i < end; i++ {
+		if m.byCategory {
+			cat := vis[i].Category
+			if cat == "" {
+				cat = "unset"
+			}
+			if cat != prev {
+				b.WriteString(hint(cat))
+				b.WriteByte('\n')
+				prev = cat
+			}
+		}
 		line := row(i == m.cursor, vis[i], m.nowAt(), m.cols())
 		if i == m.cursor {
 			line = option(line)

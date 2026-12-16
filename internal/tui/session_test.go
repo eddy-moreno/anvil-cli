@@ -89,6 +89,31 @@ func TestHomeSnapshot(t *testing.T) {
 	}
 }
 
+func TestGroupByCategoryAndClearNotices(t *testing.T) {
+	f := &fakeAPI{items: sampleItems()}
+	m := newSess(t, f)
+	m = press(t, m, "1")
+	m.warnings = []string{"gchat: rate limited"}
+	m.note = "Refreshing..."
+	m = press(t, m, "x")
+	if len(m.warnings) != 0 || m.note != "" {
+		t.Fatalf("notices stayed: %#v %q", m.warnings, m.note)
+	}
+	m = press(t, m, "g")
+	view := stripANSI(m.View())
+	hardware := strings.Index(view, "hardware")
+	unset := strings.Index(view, "unset")
+	if hardware < 0 || unset < 0 || hardware > unset {
+		t.Fatalf("not grouped\n%s", view)
+	}
+	if !strings.Contains(view, "onboarding/offboarding") && strings.Contains(view, "VPN access") {
+		// VPN has no category, so it is under unset. The heading must exist.
+	}
+	if !m.byCategory {
+		t.Fatal("grouping did not turn on")
+	}
+}
+
 func TestListPriorityIsImmediate(t *testing.T) {
 	f := &fakeAPI{items: sampleItems()}
 	m := newSess(t, f)

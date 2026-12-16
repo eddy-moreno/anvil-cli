@@ -34,7 +34,7 @@ var Priorities = []string{"P1", "P2", "P3", "P4"}
 
 // Categories the triage engine is allowed to store.
 var Categories = []string{
-	"onboarding",
+	"onboarding/offboarding",
 	"access",
 	"hardware",
 	"software/install",
@@ -140,7 +140,7 @@ func (f Filter) Match(it Item) bool {
 	} else if !matchList(f.Priority, it.Priority) {
 		return false
 	}
-	if !matchList(f.Category, it.Category) {
+	if !matchList(CanonicalCategory(f.Category), CanonicalCategory(it.Category)) {
 		return false
 	}
 	return true
@@ -167,7 +167,9 @@ func CanonicalCategory(s string) string {
 		return "software/install"
 	case "ai", "ai tooling", "ai-tooling":
 		return "AI tooling"
-	case "onboarding", "access", "hardware", "network", "other":
+	case "onboarding", "offboarding", "onboarding/offboarding", "onboarding / offboarding":
+		return "onboarding/offboarding"
+	case "access", "hardware", "network", "other":
 		return strings.ToLower(s)
 	default:
 		for _, c := range Categories {

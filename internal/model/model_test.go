@@ -25,6 +25,19 @@ func TestParseStatus(t *testing.T) {
 	}
 }
 
+func TestOnboardingOffboarding(t *testing.T) {
+	if CanonicalCategory("onboarding") != "onboarding/offboarding" {
+		t.Fatal(CanonicalCategory("onboarding"))
+	}
+	if CanonicalCategory("offboarding") != "onboarding/offboarding" {
+		t.Fatal(CanonicalCategory("offboarding"))
+	}
+	old := Item{Source: "asana", Status: StatusPending, Category: "onboarding"}
+	if !(Filter{Category: "onboarding/offboarding"}).Match(old) {
+		t.Fatal("old onboarding should match the combined category")
+	}
+}
+
 func TestFilter(t *testing.T) {
 	it := Item{Source: "jira", Status: StatusPending, Priority: "P1", Category: "access"}
 	if !(Filter{Source: "jira,asana", Priority: "P1"}).Match(it) {

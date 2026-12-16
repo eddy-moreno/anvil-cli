@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -58,13 +59,14 @@ type Model struct {
 	mode          listMode
 	gen           int
 
-	items    []model.Item
-	cursor   int
-	top      int
-	warnings []string
-	filter   model.Filter
-	filterOn bool
-	field    int
+	items      []model.Item
+	cursor     int
+	top        int
+	warnings   []string
+	filter     model.Filter
+	filterOn   bool
+	byCategory bool
+	field      int
 
 	detail       model.Item
 	detailScroll int
@@ -251,6 +253,12 @@ func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// A send or a status save is still in flight. Leaving now would hide
 	// the result, and a second y could send again.
 	if m.loading && (m.loadMsg == "Sending..." || m.loadMsg == "Saving status...") {
+		return m, nil
+	}
+	if msg.String() == "x" && m.screen != scrAuth {
+		m.warnings = nil
+		m.err = ""
+		m.note = ""
 		return m, nil
 	}
 	switch msg.String() {
@@ -467,6 +475,14 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m.openDetail(it)
+	case "g":
+		m.byCategory = !m.byCategory
+		m.cursor, m.top = 0, 0
+		if m.byCategory {
+			m.note = "Grouped by category. g goes back to the normal list."
+		} else {
+			m.note = ""
+		}
 	case "t":
 		it, ok := m.selected()
 		if !ok {
@@ -1124,7 +1140,26 @@ func (m *Model) visible() []model.Item {
 			out = append(out, it)
 		}
 	}
+	if !m.byCategory {
+		return out
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return catRank(out[i].Category) < catRank(out[j].Category)
+	})
 	return out
+}
+
+func catRank(category string) int {
+	category = model.CanonicalCategory(category)
+	if category == "" {
+		return len(model.Categories)
+	}
+	for i, name := range model.Categories {
+		if name == category {
+			return i
+		}
+	}
+	return len(model.Categories) + 1
 }
 
 func (m *Model) selected() (model.Item, bool) {
