@@ -33,6 +33,18 @@ func TestHomeSnapshot(t *testing.T) {
 	if !strings.Contains(got, pad+art) {
 		t.Fatal("anvil is not centered in the window")
 	}
+	plain := stripANSI(got)
+	show := "[3] show"
+	if i := strings.Index(plain, show); i < 0 {
+		t.Fatal("show choice missing")
+	} else {
+		lineStart := strings.LastIndex(plain[:i], "\n") + 1
+		indent := i - lineStart
+		want := (80 - len("[3] show              [4] solve              [5] status")) / 2
+		if indent != want {
+			t.Fatalf("text under the anvil starts at column %d, want %d", indent, want)
+		}
+	}
 	for _, line := range strings.Split(HomeArt(), "\n") {
 		if strings.Contains(line, "\x1b") {
 			t.Fatal("anvil art must stay unstyled")

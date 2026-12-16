@@ -81,7 +81,11 @@ func (m *Model) View() string {
 		}
 	}
 	b.WriteByte('\n')
-	b.WriteString(styleHelp(m.helpLine()))
+	help := m.helpLine()
+	if m.screen == scrHome {
+		help = centerLine(help, m.cols())
+	}
+	b.WriteString(styleHelp(help))
 	b.WriteByte('\n')
 	return b.String()
 }
@@ -126,6 +130,8 @@ func (m *Model) viewHome() string {
 // centerLine pads a home-screen row so the anvil sits in the middle of the
 // window. Colour codes are not counted as columns.
 func centerLine(line string, width int) string {
+	// Drop a hand-placed indent. Braille blanks in the anvil are not spaces.
+	line = strings.TrimLeft(line, " ")
 	n := runeLen(stripANSI(line))
 	if width <= n || strings.TrimSpace(stripANSI(line)) == "" {
 		return line
