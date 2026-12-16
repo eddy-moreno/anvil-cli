@@ -124,6 +124,21 @@ func TestAskCursor(t *testing.T) {
 	}
 }
 
+func TestCSetsCategoryOnTheItem(t *testing.T) {
+	f := &fakeAPI{items: sampleItems()}
+	m := newSess(t, f)
+	m = press(t, m, "1", "c")
+	if m.filter.Category != "" {
+		t.Fatalf("c changed the filter to %q", m.filter.Category)
+	}
+	if len(f.saved) != 1 || f.saved[0].Category == "" {
+		t.Fatalf("saved %#v", f.saved)
+	}
+	if !strings.Contains(stripANSI(m.View()), f.saved[0].Category) {
+		t.Fatalf("category not on the row\n%s", m.View())
+	}
+}
+
 func TestFilterByPriorityAndCategory(t *testing.T) {
 	items := sampleItems()
 	items[0].Priority = "P1"

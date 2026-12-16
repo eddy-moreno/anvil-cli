@@ -519,9 +519,7 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "1", "2", "3", "4":
 		return m.assignQuick(k)
 	case "c":
-		m.field = 3
-		m.cycleFilter(1)
-		m.note = "Category " + show(m.filter.Category) + ". c for the next."
+		return m.cycleCategory()
 	case "z":
 		return m.restoreCleared()
 	case "d":
@@ -796,6 +794,30 @@ func (m *Model) assignQuick(pri string) (tea.Model, tea.Cmd) {
 		sug.Category = it.Category
 	}
 	sug = model.NormalizeSuggestion(sug)
+	m.note = sug.Priority + "  " + sug.Category
+	m.applyShown(it.ID, sug)
+	return m, m.saveCmd(it.ID, sug, true)
+}
+
+func (m *Model) cycleCategory() (tea.Model, tea.Cmd) {
+	it, ok := m.selected()
+	if !ok {
+		return m, nil
+	}
+	cur := model.CanonicalCategory(it.Category)
+	i := -1
+	for n, name := range model.Categories {
+		if name == cur {
+			i = n
+			break
+		}
+	}
+	next := model.Categories[(i+1)%len(model.Categories)]
+	pri := it.Priority
+	if pri == "" {
+		pri = triage.Quick(it).Priority
+	}
+	sug := model.NormalizeSuggestion(model.Suggestion{Priority: pri, Category: next, Reason: "set from the list"})
 	m.note = sug.Priority + "  " + sug.Category
 	m.applyShown(it.ID, sug)
 	return m, m.saveCmd(it.ID, sug, true)

@@ -19,7 +19,7 @@ list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
   1-4 set the priority on the selected task
-  c filters by category
+  c sets the category on the selected task
   p filters by priority
   f opens the filter so you can change either one
   g arranges the list by date, then category, then status
@@ -276,7 +276,7 @@ func sourceSummary(items []model.Item, warns []string) string {
 
 func (m *Model) filterLine() string {
 	parts := []string{
-		filterChoice("c", "category", show(m.filter.Category), m.filterOn && m.field == 3),
+		filterChoice("", "category", show(m.filter.Category), m.filterOn && m.field == 3),
 		filterChoice("p", "priority", show(m.filter.Priority), m.filterOn && m.field == 2),
 		filterChoice("", "source", show(m.filter.Source), m.filterOn && m.field == 0),
 		filterChoice("", "status", show(m.filter.Status), m.filterOn && m.field == 1),
