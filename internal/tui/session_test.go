@@ -126,15 +126,18 @@ func TestTextAutoReplyAndOwnMessage(t *testing.T) {
 	items[0].ID = "gchat:spaces/x/messages/1"
 	items[1].Mine = true
 	items[1].Requester = "Eddy Moreno"
-	f := &fakeAPI{items: items, draft: "do not use this"}
+	f := &fakeAPI{items: items, draft: "Hi Ada, your VPN is reset. Try connecting again."}
 	m := newSess(t, f)
 	m = press(t, m, "1")
 	if !strings.Contains(stripANSI(m.View()), "auto reply ready") {
 		t.Fatalf("list\n%s", m.View())
 	}
 	m = press(t, m, "s")
-	if m.screen != scrSolve || !strings.Contains(m.draft, "I got your message") || strings.Contains(m.draft, "do not use this") {
+	if m.screen != scrSolve || !strings.Contains(m.draft, "VPN is reset") || strings.Contains(m.draft, "I got your message") {
 		t.Fatalf("draft %q", m.draft)
+	}
+	if !strings.Contains(m.note, "based on their message") {
+		t.Fatalf("note %q", m.note)
 	}
 	m = press(t, m, "esc", "down", "s")
 	view := stripANSI(m.View())

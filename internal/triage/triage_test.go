@@ -33,9 +33,13 @@ func TestIsStarter(t *testing.T) {
 	}
 }
 
-type script struct{ replies []string }
+type script struct {
+	replies []string
+	prompts []string
+}
 
-func (s *script) Complete(context.Context, string) (string, error) {
+func (s *script) Complete(_ context.Context, prompt string) (string, error) {
+	s.prompts = append(s.prompts, prompt)
 	if len(s.replies) == 0 {
 		return "", context.Canceled
 	}
@@ -62,6 +66,15 @@ func TestAckForAText(t *testing.T) {
 	got := Ack(it)
 	if !strings.Contains(got, "Hi Ada,") || !strings.Contains(got, "I got your message") {
 		t.Fatal(got)
+	}
+	ai := &script{replies: []string{"Hi Ada, I reset the VPN. Try connecting again."}}
+	it.Body = "The VPN client says authentication failed."
+	draft, err := Draft(context.Background(), ai, it)
+	if err != nil || !strings.Contains(draft, "reset the VPN") {
+		t.Fatal(draft, err)
+	}
+	if len(ai.prompts) != 1 || !strings.Contains(ai.prompts[0], "authentication failed") || !strings.Contains(ai.prompts[0], "Answer what they actually asked") {
+		t.Fatalf("prompt %q", ai.prompts)
 	}
 }
 

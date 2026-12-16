@@ -21,7 +21,7 @@ list
   g arranges the list by date, then category, then status
   x clears the selected task (completed locally, source unchanged)
   z restores the last cleared task, with the status it had before
-  a text from someone else opens with an auto reply; y still confirms
+  a text is read and a reply is prepared from it; y still confirms
   when who is you, no reply is prepared
   t triage         s solve          u status
   enter replies    o opens the request

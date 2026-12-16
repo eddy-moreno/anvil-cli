@@ -101,9 +101,18 @@ func IsText(it model.Item) bool {
 	return it.Source == "gchat" || it.Source == "gmail"
 }
 
-// Ack is the prepared reply for a text. It is not sent until the user confirms.
+// Ack is the stand-in reply for a text while a fuller one is being written.
+// It is not sent until the user confirms.
 func Ack(it model.Item) string {
 	return "Hi " + firstName(it.Requester) + ",\n\nI got your message. I'll reply shortly.\n"
+}
+
+// Holding is the reply shown when a drafted answer is not available yet.
+func Holding(it model.Item) string {
+	if IsText(it) {
+		return Ack(it)
+	}
+	return Starter(it)
 }
 
 // Ready is a reply Eddy can send or edit without waiting on a model.
@@ -161,9 +170,16 @@ func Draft(ctx context.Context, ai Completer, it model.Item) (string, error) {
 	for _, n := range it.Thread {
 		fmt.Fprintf(&thread, "%s: %s\n", n.Author, n.Body)
 	}
-	prompt := fmt.Sprintf(`Write the reply Eddy Moreno, IT Operations at Groupon, can send.
-The request below is the whole message. Do not ask for it, for a file, or for a folder.
-Be concise and specific. Do not invent ticket numbers, passwords, or access that is not in the request.
+	ask := `Write the reply Eddy Moreno, IT Operations at Groupon, can send.
+Answer the request below. Be concise and specific.`
+	if IsText(it) {
+		ask = `Read the message below and write the reply Eddy Moreno, IT Operations at Groupon, would send.
+Answer what they actually asked. Name the specific thing they need.
+Sound like a person: warm and brief. Do not reply with only "I got your message".`
+	}
+	prompt := fmt.Sprintf(`%s
+The text below is the whole message. Do not ask for it, for a file, or for a folder.
+Do not invent ticket numbers, passwords, or access that is not in the message.
 Plain text only. No preamble and no signature line beyond the reply itself.
 
 source: %s
@@ -173,7 +189,7 @@ body:
 %s
 
 thread:
-%s`, it.Source, it.Title, it.Requester, clip(it.Body, 4000), clip(thread.String(), 4000))
+%s`, ask, it.Source, it.Title, it.Requester, clip(it.Body, 4000), clip(thread.String(), 4000))
 	text, err := ai.Complete(ctx, prompt)
 	if err != nil {
 		return "", err

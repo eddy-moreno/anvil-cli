@@ -850,22 +850,16 @@ func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
 		m.note = "That one is from you. No reply was prepared."
 		return m, nil
 	}
-	if triage.IsText(it) {
-		m.detail = it
-		m.draft = triage.Ack(it)
-		m.draftEdited = false
-		m.draftScroll = 0
-		m.note = "Auto reply is ready. e edits it. y sends it. Nothing is sent until you confirm."
-		m.err = ""
-		m.loading = false
-		m.push(scrSolve)
-		return m, nil
-	}
 	m.detail = it
-	m.draft = triage.Ready(it)
+	if triage.IsText(it) {
+		m.draft = triage.Ack(it)
+		m.note = "Reading their message..."
+	} else {
+		m.draft = triage.Ready(it)
+		m.note = "Drafting from the task. You can edit now."
+	}
 	m.draftEdited = false
 	m.draftScroll = 0
-	m.note = "Drafting from the task. You can edit now."
 	m.err = ""
 	m.loading = false
 	m.push(scrSolve)
@@ -893,11 +887,14 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 		} else {
 			m.note = "Automatic draft isn't available. The greeting below is the reply. Press e to write it, then y to send."
 		}
-		if !m.draftEdited {
+		if !m.draftEdited && !triage.IsText(msg.item) {
 			m.draft = msg.text
 			if strings.TrimSpace(m.draft) == "" {
 				m.draft = "Hi,\n\n"
 			}
+		}
+		if triage.IsText(msg.item) {
+			m.note = "Couldn't read a fuller reply. The note below is ready. e edits it. y sends it."
 		}
 		return m, nil
 	}
@@ -911,7 +908,11 @@ func (m *Model) onDraft(msg draftMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.draft = msg.text
-	m.note = ""
+	if triage.IsText(msg.item) {
+		m.note = "Reply is based on their message. e edits it. y sends it. Nothing is sent until you confirm."
+	} else {
+		m.note = ""
+	}
 	return m, nil
 }
 

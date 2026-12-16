@@ -342,7 +342,7 @@ func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
 		return a.draftCursor(ctx, it)
 	}
 	if a.agentDown() {
-		return triage.Starter(it), model.ErrAgentChat
+		return triage.Holding(it), model.ErrAgentChat
 	}
 	var text string
 	err := a.invoke(ctx, func(c *fai.Client) error {
@@ -352,7 +352,7 @@ func (a *App) Draft(ctx context.Context, it model.Item) (string, error) {
 	})
 	if fai.AgentChatDown(err) {
 		a.markAIDown()
-		return triage.Starter(it), model.ErrAgentChat
+		return triage.Holding(it), model.ErrAgentChat
 	}
 	return text, err
 }
@@ -369,12 +369,12 @@ func (a *App) draftCursor(ctx context.Context, it model.Item) (string, error) {
 	text, err := triage.Draft(ctx, completerFunc(complete), it)
 	if err != nil {
 		if errors.Is(err, model.ErrCursor) {
-			return triage.Starter(it), err
+			return triage.Holding(it), err
 		}
-		return triage.Starter(it), fmt.Errorf("%w: %s", model.ErrCursor, err.Error())
+		return triage.Holding(it), fmt.Errorf("%w: %s", model.ErrCursor, err.Error())
 	}
 	if strings.TrimSpace(text) == "" {
-		return triage.Starter(it), fmt.Errorf("%w: Cursor returned an empty reply", model.ErrCursor)
+		return triage.Holding(it), fmt.Errorf("%w: Cursor returned an empty reply", model.ErrCursor)
 	}
 	return text, nil
 }

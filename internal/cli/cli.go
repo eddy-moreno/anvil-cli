@@ -321,9 +321,6 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 					return err
 				}
 				body = string(b)
-			} else if triage.IsText(it) {
-				body = triage.Ack(it)
-				fmt.Fprintln(cmd.OutOrStdout(), "Auto reply is ready. Nothing is sent until you confirm.")
 			} else {
 				draft, err := a.Draft(context.Background(), it)
 				if err != nil {
@@ -334,7 +331,9 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 					} else {
 						fmt.Fprintln(cmd.OutOrStdout(), "Couldn't draft a reply. Starting from a greeting you can edit.")
 					}
-					draft = triage.Starter(it)
+					if strings.TrimSpace(draft) == "" {
+						draft = triage.Holding(it)
+					}
 				}
 				body = draft
 			}
