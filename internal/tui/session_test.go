@@ -392,6 +392,19 @@ func TestWideListShowsTitleAndBody(t *testing.T) {
 	}
 }
 
+func TestFilterKeysUseTheSameBlue(t *testing.T) {
+	t.Setenv("NO_COLOR", "")
+	m := New(nil, false, Options{})
+	m.width = 80
+	m.screen = scrList
+	line := styleHelp(m.helpLine())
+	for _, key := range []string{"c", "p", "f", "d", "enter", "esc"} {
+		if !strings.Contains(line, ansiOption+key+ansiReset) {
+			t.Errorf("%s is not highlighted\n%s", key, line)
+		}
+	}
+}
+
 func TestHelpBarsFit(t *testing.T) {
 	m := New(nil, false, Options{})
 	m.width = 80
