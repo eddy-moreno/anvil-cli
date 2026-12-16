@@ -88,7 +88,7 @@ func TestSuggestAndDraft(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sug.Category != "software/install" || sug.Priority != "P3" {
+	if sug.Category != "software" || sug.Priority != "P3" {
 		t.Fatalf("%+v", sug)
 	}
 	draft, err := Draft(context.Background(), ai, it)

@@ -41,7 +41,7 @@ var Categories = []string{
 	"onboarding/offboarding",
 	"access",
 	"hardware",
-	"software/install",
+	"software",
 	"network",
 	"AI tooling",
 	"other",
@@ -241,7 +241,7 @@ func CanonicalCategory(s string) string {
 	s = strings.TrimSpace(s)
 	switch strings.ToLower(s) {
 	case "software", "software install", "software/install", "install":
-		return "software/install"
+		return "software"
 	case "ai", "ai tooling", "ai-tooling":
 		return "AI tooling"
 	case "onboarding", "offboarding", "onboarding/offboarding", "onboarding / offboarding":

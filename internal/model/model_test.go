@@ -88,7 +88,7 @@ func TestFilter(t *testing.T) {
 }
 
 func TestCategoryAndSuggestion(t *testing.T) {
-	if CanonicalCategory("software") != "software/install" {
+	if CanonicalCategory("software/install") != "software" {
 		t.Fatal(CanonicalCategory("software"))
 	}
 	if CanonicalCategory("ai") != "AI tooling" {

@@ -1799,7 +1799,7 @@ func row(sel bool, it model.Item, now time.Time, width int) string {
 	if pri == "" {
 		pri = "-"
 	}
-	cat := it.Category
+	cat := model.CanonicalCategory(it.Category)
 	if cat == "" {
 		cat = "-"
 	}
@@ -1839,7 +1839,7 @@ func menuLine(it model.Item, now time.Time) string {
 	if pri == "" {
 		pri = "-"
 	}
-	cat := it.Category
+	cat := model.CanonicalCategory(it.Category)
 	if cat == "" {
 		cat = "-"
 	}

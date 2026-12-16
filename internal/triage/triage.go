@@ -35,7 +35,7 @@ func Quick(it model.Item) model.Suggestion {
 	case hasAny(text, "vpn", "password", "login", "access", "permission", "account"):
 		cat = "access"
 	case hasAny(text, "install", "software", "slack", "zoom", "license"):
-		cat = "software/install"
+		cat = "software"
 	case hasAny(text, "wifi", "network", "dns", "ethernet"):
 		cat = "network"
 	case hasAny(text, "onboarding", "offboarding", "new hire", "start date", "last day", "leaving"):
@@ -63,7 +63,7 @@ func hasAny(text string, words ...string) bool {
 func Suggest(ctx context.Context, ai Completer, it model.Item) (model.Suggestion, error) {
 	prompt := fmt.Sprintf(`You triage an IT operations request for Eddy Moreno at Groupon.
 Reply with JSON only, no markdown fence:
-{"priority":"P1|P2|P3|P4","category":"onboarding/offboarding|access|hardware|software/install|network|AI tooling|other","reason":"one sentence"}
+{"priority":"P1|P2|P3|P4","category":"onboarding/offboarding|access|hardware|software|network|AI tooling|other","reason":"one sentence"}
 P1 is an outage or a blocker today. P2 is business impact this week. P3 is normal. P4 can wait.
 
 source: %s

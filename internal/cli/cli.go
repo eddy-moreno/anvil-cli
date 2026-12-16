@@ -186,7 +186,7 @@ func (o Options) listCmd(dir *string, dry *bool) *cobra.Command {
 	cmd.Flags().StringVar(&source, "source", "", "jira, asana, gmail, gchat (comma separates several)")
 	cmd.Flags().StringVar(&status, "status", "", "pending, needs-revision, or completed")
 	cmd.Flags().StringVar(&priority, "priority", "", "P1, P2, P3, P4, or unset")
-	cmd.Flags().StringVar(&category, "category", "", "onboarding/offboarding, access, hardware, software/install, network, AI tooling, or other")
+	cmd.Flags().StringVar(&category, "category", "", "onboarding/offboarding, access, hardware, software, network, AI tooling, or other")
 	return cmd
 }
 
