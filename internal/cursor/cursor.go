@@ -31,7 +31,7 @@ func Bin() string {
 	}
 	for _, name := range []string{"cursor-agent", "agent"} {
 		if p, err := exec.LookPath(name); err == nil {
-			return p
+			return preferExe(p)
 		}
 	}
 	for _, p := range installCandidates() {
@@ -40,6 +40,19 @@ func Bin() string {
 		}
 	}
 	return ""
+}
+
+// preferExe uses the real executable when LookPath returned a .cmd shim.
+func preferExe(bin string) string {
+	ext := strings.ToLower(filepath.Ext(bin))
+	if ext != ".cmd" && ext != ".bat" {
+		return bin
+	}
+	exe := strings.TrimSuffix(bin, filepath.Ext(bin)) + ".exe"
+	if st, err := os.Stat(exe); err == nil && !st.IsDir() {
+		return exe
+	}
+	return bin
 }
 
 // installCandidates are the folders the official installer uses.
@@ -88,10 +101,10 @@ func Run(ctx context.Context, prompt string) (string, error) {
 	if err := os.WriteFile(filepathJoin(dir, "request.txt"), []byte(prompt), 0o600); err != nil {
 		return "", err
 	}
-	cmd := command(ctx, bin, "--print", "--output-format", "text", "--trust", fitPrompt(prompt))
+	cmd := command(ctx, bin, "--print", "--output-format", "text", "--trust", flatPrompt(prompt))
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(prompt)
-	cmd.Env = scrub(os.Environ())
+	cmd.Env = withCLIDir(scrub(os.Environ()), bin)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
@@ -99,7 +112,7 @@ func Run(ctx context.Context, prompt string) (string, error) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "", fmt.Errorf("%w: Cursor took too long", model.ErrCursor)
 		}
-		return "", fmt.Errorf("%w: %s", model.ErrCursor, explain(stderr.String()))
+		return "", fmt.Errorf("%w: %s", model.ErrCursor, failureDetail(stdout.String(), stderr.String(), err))
 	}
 	text := unwrap(stdout.String())
 	if text == "" {
@@ -128,6 +141,12 @@ func fitPrompt(prompt string) string {
 		return prompt
 	}
 	return string(r[:max])
+}
+
+// flatPrompt is the task on one line. A Windows .cmd launcher breaks when
+// the command line contains a newline.
+func flatPrompt(prompt string) string {
+	return strings.Join(strings.Fields(fitPrompt(prompt)), " ")
 }
 
 func interview(text string) bool {
@@ -164,7 +183,11 @@ func Notice(err error, interactive bool) string {
 	case strings.Contains(s, "not logged in"):
 		return "Cursor CLI is not logged in. Run agent login. " + tail
 	default:
-		return "Cursor couldn't draft this reply. " + tail
+		reason := s
+		if i := strings.Index(reason, ": "); i >= 0 {
+			reason = strings.TrimSpace(reason[i+2:])
+		}
+		return reason + " " + tail
 	}
 }
 
@@ -185,11 +208,29 @@ func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
 
 func quoteCmd(bin string, args []string) string {
 	parts := make([]string, 0, 1+len(args))
-	parts = append(parts, `"`+bin+`"`)
+	parts = append(parts, quoteCmdArg(bin))
 	for _, a := range args {
-		parts = append(parts, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+		parts = append(parts, quoteCmdArg(a))
 	}
 	return strings.Join(parts, " ")
+}
+
+func quoteCmdArg(s string) string {
+	return `"` + strings.ReplaceAll(s, `"`, `""`) + `"`
+}
+
+func withCLIDir(env []string, bin string) []string {
+	dir := filepath.Dir(bin)
+	if dir == "" || dir == "." {
+		return env
+	}
+	for i, e := range env {
+		if len(e) >= 5 && strings.EqualFold(e[:5], "PATH=") {
+			env[i] = e[:5] + dir + string(os.PathListSeparator) + e[5:]
+			return env
+		}
+	}
+	return append(env, "PATH="+dir)
 }
 
 func scrub(env []string) []string {
@@ -203,14 +244,30 @@ func scrub(env []string) []string {
 	return out
 }
 
-func explain(stderr string) string {
-	low := strings.ToLower(stderr)
+func failureDetail(stdout, stderr string, runErr error) string {
+	combined := strings.TrimSpace(stderr + "\n" + stdout)
+	low := strings.ToLower(combined)
 	switch {
-	case strings.Contains(low, "not logged"), strings.Contains(low, "authentication"), strings.Contains(low, "api key"), strings.Contains(low, "cursor_api_key"):
+	case strings.Contains(low, "not logged"), strings.Contains(low, "not authenticated"), strings.Contains(low, "please log in"), strings.Contains(low, "sign in to"), strings.Contains(low, "authentication"), strings.Contains(low, "api key"), strings.Contains(low, "cursor_api_key"):
 		return "Cursor CLI is not logged in. Run: agent login"
-	default:
-		return "Cursor CLI failed"
 	}
+	line := oneLine(combined)
+	if line == "" && runErr != nil {
+		line = oneLine(runErr.Error())
+	}
+	if line == "" {
+		return "Cursor CLI failed with no message"
+	}
+	return "Cursor CLI failed: " + line
+}
+
+func oneLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	const max = 240
+	if len(s) > max {
+		return s[:max] + "..."
+	}
+	return s
 }
 
 func unwrap(s string) string {

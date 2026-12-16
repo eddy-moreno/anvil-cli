@@ -3,6 +3,7 @@ package cursor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,32 @@ func TestBinFindsInstallDir(t *testing.T) {
 	}
 	if got := Bin(); got != bin {
 		t.Fatalf("Bin() = %q, want %q", got, bin)
+	}
+}
+
+func TestFailureDetailKeepsTheCLIMessage(t *testing.T) {
+	got := failureDetail("", "The syntax of the command is incorrect.", errors.New("exit status 1"))
+	if !strings.Contains(got, "syntax of the command is incorrect") {
+		t.Fatal(got)
+	}
+	note := Notice(fmt.Errorf("%w: %s", model.ErrCursor, got), true)
+	if !strings.Contains(note, "syntax of the command is incorrect") {
+		t.Fatal(note)
+	}
+	login := failureDetail("Error: Please log in to continue", "", nil)
+	if !strings.Contains(login, "not logged in") {
+		t.Fatal(login)
+	}
+}
+
+func TestFlatPromptIsOneLine(t *testing.T) {
+	got := flatPrompt("title: VPN access\nbody: \"Please enable\"")
+	if strings.Contains(got, "\n") || !strings.Contains(got, "VPN access") {
+		t.Fatal(got)
+	}
+	quoted := quoteCmdArg(`say "hi"`)
+	if quoted != `"say ""hi"""` {
+		t.Fatal(quoted)
 	}
 }
 
