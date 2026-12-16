@@ -132,14 +132,14 @@ func TestFilterByPriorityAndCategory(t *testing.T) {
 	items[1].Category = "hardware"
 	f := &fakeAPI{items: items}
 	m := newSess(t, f)
-	m = press(t, m, "1", "p")
+	m = press(t, m, "1", "f", "left", "down")
 	view := stripANSI(m.View())
-	if !strings.Contains(view, "VPN access") || strings.Contains(view, "New laptop") || !strings.Contains(view, "priority P1") {
+	if !strings.Contains(view, "VPN access") || strings.Contains(view, "New laptop") || !strings.Contains(view, "P1") {
 		t.Fatalf("priority\n%s", view)
 	}
-	m = press(t, m, "p", "p", "p", "p", "p", "v", "v", "v")
+	m = press(t, m, "up", "right", "down", "down", "down")
 	view = stripANSI(m.View())
-	if !strings.Contains(view, "New laptop") || strings.Contains(view, "VPN access") || !strings.Contains(view, "category hardware") {
+	if !strings.Contains(view, "New laptop") || strings.Contains(view, "VPN access") || !strings.Contains(view, "hardware") {
 		t.Fatalf("category\n%s", view)
 	}
 }
@@ -174,7 +174,7 @@ func TestFinishCompletesInTheSource(t *testing.T) {
 	items[1].Source = "asana"
 	f := &fakeAPI{items: items}
 	m := newSess(t, f)
-	m = press(t, m, "1", "down", "f")
+	m = press(t, m, "1", "down", "d")
 	if !strings.Contains(m.note, "completed in asana") {
 		t.Fatalf("note %q", m.note)
 	}
@@ -185,7 +185,7 @@ func TestFinishCompletesInTheSource(t *testing.T) {
 	if !strings.Contains(m.note, "Completed in asana") {
 		t.Fatalf("note %q", m.note)
 	}
-	m = press(t, m, "f", "y")
+	m = press(t, m, "d", "y")
 	if len(f.status) != 2 || !f.status[1].remote || f.status[1].status != model.StatusPending {
 		t.Fatalf("reopen %#v", f.status)
 	}

@@ -19,10 +19,11 @@ list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
   1-4 set priority    c cycles category and saves it
-  p filters by priority    v filters by category    / edits every filter
+  f opens the filter for priority and category
+  p steps the priority filter without opening it
   g arranges the list by date, then category, then status
-  f marks the task completed in Asana or Jira, after you confirm
-  f again on a completed task opens it, after you confirm
+  d marks the task completed in Asana or Jira, after you confirm
+  d again on a completed task opens it, after you confirm
   x clears the selected task (completed locally, source unchanged)
   z restores the last cleared task, with the status it had before
   a text is read and a reply is prepared from it; y still confirms
@@ -169,10 +170,10 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "p pri  v cat  f done  enter reply  x clear  z undo  esc back"
+			s = "f filter  p pri  d done  enter reply  x clear  z undo  esc back"
 		}
 	case scrDetail:
-		s = "f done  s solve  u status  x clear  esc back  q quit"
+		s = "d done  s solve  u status  x clear  esc back  q quit"
 	case scrTriage:
 		if m.override {
 			s = "left/right change  up/down row  enter save  esc cancel"

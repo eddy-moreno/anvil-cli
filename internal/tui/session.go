@@ -522,8 +522,12 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		return m.cycleCategory()
 	case "z":
 		return m.restoreCleared()
-	case "f":
+	case "d":
 		return m.askFinish()
+	case "f":
+		m.filterOn = true
+		m.field = 3
+		m.note = "Filter. Left and right move between priority and category. Up and down change it."
 	case "y":
 		if m.finishID != "" {
 			return m.confirmFinish()
@@ -577,10 +581,6 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		m.field = 2
 		m.cycleFilter(1)
 		m.note = "Priority " + show(m.filter.Priority) + ". p for the next. v filters category."
-	case "v":
-		m.field = 3
-		m.cycleFilter(1)
-		m.note = "Category " + show(m.filter.Category) + ". v for the next. p filters priority."
 	case "/":
 		m.filterOn = true
 		m.note = "Left and right pick priority or category. Up and down change it."
@@ -671,8 +671,15 @@ func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
 		return m.openSolve(m.detail)
 	case "u":
 		return m.openStatus(m.detail)
-	case "f":
+	case "d":
 		return m.askFinish()
+	case "f":
+		m.pop()
+		if m.screen == scrList {
+			m.filterOn = true
+			m.field = 3
+			m.note = "Filter. Left and right move between priority and category. Up and down change it."
+		}
 	case "y":
 		if m.finishID != "" {
 			return m.confirmFinish()
