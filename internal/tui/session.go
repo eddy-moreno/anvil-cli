@@ -1013,8 +1013,8 @@ func mergeDetail(list, got model.Item) model.Item {
 }
 
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
-	if it.Mine {
-		m.note = "That one is from you. No reply was prepared."
+	if it.Mine && triage.IsText(it) {
+		m.note = "That message is from you. No reply was prepared."
 		return m, nil
 	}
 	m.detail = it
@@ -1830,8 +1830,8 @@ func row(sel bool, it model.Item, now time.Time, width int) string {
 }
 
 func whoLabel(it model.Item) string {
-	if it.Mine {
-		return "you"
+	if strings.TrimSpace(it.Requester) == "" {
+		return "unknown"
 	}
 	return it.Requester
 }

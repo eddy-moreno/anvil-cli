@@ -41,16 +41,17 @@ func TestIssueWho(t *testing.T) {
 	if named.Requester != "Ada Lovelace" {
 		t.Fatal(named.Requester)
 	}
-	assigned := issueItem(map[string]any{
+	reported := issueItem(map[string]any{
 		"key": "OPS-2",
 		"fields": map[string]any{
 			"summary":  "Badge",
-			"assignee": map[string]any{"displayName": "Grace Hopper", "emailAddress": "grace@groupon.com"},
+			"reporter": map[string]any{"displayName": "Ada Lovelace", "emailAddress": "ada@groupon.com"},
+			"assignee": map[string]any{"displayName": "Eddy Moreno", "emailAddress": "emoreno@groupon.com"},
 			"status":   map[string]any{"name": "To Do"},
 		},
 	})
-	if assigned.Requester != "Grace Hopper" || assigned.ReplyTo != "grace@groupon.com" {
-		t.Fatalf("%s %s", assigned.Requester, assigned.ReplyTo)
+	if reported.Requester != "Ada Lovelace" || reported.ReplyTo != "ada@groupon.com" {
+		t.Fatalf("reporter %s %s", reported.Requester, reported.ReplyTo)
 	}
 }
 

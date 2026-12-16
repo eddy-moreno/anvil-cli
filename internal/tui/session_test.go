@@ -248,6 +248,8 @@ func TestTextAutoReplyAndOwnMessage(t *testing.T) {
 	items[0].ID = "gchat:spaces/x/messages/1"
 	items[1].Mine = true
 	items[1].Requester = "Eddy Moreno"
+	items[1].Source = "gchat"
+	items[1].ID = "gchat:spaces/x/messages/2"
 	f := &fakeAPI{items: items, draft: "Hi Ada, your VPN is reset. Try connecting again."}
 	m := newSess(t, f)
 	m = press(t, m, "1")
@@ -263,8 +265,24 @@ func TestTextAutoReplyAndOwnMessage(t *testing.T) {
 	}
 	m = press(t, m, "esc", "down", "s")
 	view := stripANSI(m.View())
-	if m.screen != scrList || !strings.Contains(m.note, "from you") || !strings.Contains(view, "you") {
+	if m.screen != scrList || !strings.Contains(m.note, "from you") || !strings.Contains(view, "Eddy") {
 		t.Fatalf("note %q\n%s", m.note, view)
+	}
+}
+
+func TestJiraOpensEvenWhenYouReportedIt(t *testing.T) {
+	items := sampleItems()
+	items[0].Mine = true
+	items[0].Requester = "Eddy Moreno"
+	f := &fakeAPI{items: items, draft: "I will take the ticket."}
+	m := newSess(t, f)
+	m = press(t, m, "1")
+	if !strings.Contains(stripANSI(m.View()), "Eddy") {
+		t.Fatalf("who\n%s", m.View())
+	}
+	m = press(t, m, "s")
+	if m.screen != scrSolve || !strings.Contains(m.draft, "take the ticket") {
+		t.Fatalf("screen %d draft %q", m.screen, m.draft)
 	}
 }
 

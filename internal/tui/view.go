@@ -241,7 +241,7 @@ func (m *Model) viewList() string {
 				b.WriteString(hint(extra))
 				b.WriteByte('\n')
 			}
-			if vis[i].Mine {
+			if vis[i].Mine && triage.IsText(vis[i]) {
 				b.WriteString(hint("from you — no reply"))
 				b.WriteByte('\n')
 			} else if triage.IsText(vis[i]) {

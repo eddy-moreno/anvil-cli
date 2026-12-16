@@ -254,13 +254,10 @@ func issueItem(m map[string]any) model.Item {
 		name, email = person(m["reporter"])
 	}
 	if name == "" {
-		name, _ = person(fields["creator"])
+		name, email = person(fields["creator"])
 	}
 	if name == "" {
-		name, email = person(fields["assignee"])
-	}
-	if name == "" {
-		name, email = person(m["assignee"])
+		name, email = person(m["creator"])
 	}
 	if name == "" {
 		name = "unknown"
