@@ -101,6 +101,29 @@ func TestHomeSnapshot(t *testing.T) {
 	}
 }
 
+func TestAskCursor(t *testing.T) {
+	f := &fakeAPI{answer: "The guest network is Groupon-Guest."}
+	m := newSess(t, f)
+	m = press(t, m, "k", "v", "p", "n", "enter")
+	if m.screen != scrAsk {
+		t.Fatalf("screen %d", m.screen)
+	}
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "Groupon-Guest") || !strings.Contains(view, "vpn") {
+		t.Fatalf("answer\n%s", view)
+	}
+	if len(f.asked) != 1 || f.asked[0] != "vpn" {
+		t.Fatalf("asked %#v", f.asked)
+	}
+	if !strings.Contains(m.note, "Nothing was sent") {
+		t.Fatalf("note %q", m.note)
+	}
+	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")})
+	if cmd == nil {
+		t.Fatal("q should quit once an answer is showing")
+	}
+}
+
 func TestClearTask(t *testing.T) {
 	f := &fakeAPI{items: sampleItems()}
 	m := newSess(t, f)
@@ -255,7 +278,7 @@ func TestWideListShowsTitleAndBody(t *testing.T) {
 func TestHelpBarsFit(t *testing.T) {
 	m := New(nil, false, Options{})
 	m.width = 80
-	screens := []screen{scrHome, scrList, scrDetail, scrTriage, scrSolve, scrStatus, scrDoctor, scrAuth, scrHelp}
+	screens := []screen{scrHome, scrList, scrDetail, scrTriage, scrSolve, scrStatus, scrDoctor, scrAuth, scrAsk, scrHelp}
 	for _, s := range screens {
 		m.screen = s
 		m.filterOn = false
@@ -276,19 +299,22 @@ func TestHelpBarsFit(t *testing.T) {
 }
 
 type fakeAPI struct {
-	items    []model.Item
-	sug      model.Suggestion
-	sugErr   error
-	draft    string
-	draftErr error
-	sent     []string
-	hold     func()
-	bareGet  bool
-	getBody  string
-	status   []statusCall
-	saved    []model.Suggestion
-	token    string
-	doctor   string
+	items     []model.Item
+	sug       model.Suggestion
+	sugErr    error
+	draft     string
+	draftErr  error
+	sent      []string
+	hold      func()
+	bareGet   bool
+	getBody   string
+	status    []statusCall
+	saved     []model.Suggestion
+	token     string
+	doctor    string
+	asked     []string
+	answer    string
+	answerErr error
 }
 
 type statusCall struct {
@@ -339,6 +365,16 @@ func (f *fakeAPI) SetStatus(_ context.Context, it model.Item, st model.Status, r
 	return nil
 }
 func (f *fakeAPI) Doctor(context.Context) (string, error) { return f.doctor, nil }
+func (f *fakeAPI) Ask(_ context.Context, question string) (string, error) {
+	f.asked = append(f.asked, question)
+	if f.answerErr != nil {
+		return "", f.answerErr
+	}
+	if f.answer != "" {
+		return f.answer, nil
+	}
+	return "Use the guest network.", nil
+}
 func (f *fakeAPI) SaveToken(token string) error {
 	f.token = token
 	return nil

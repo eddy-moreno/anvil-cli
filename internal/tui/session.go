@@ -29,6 +29,7 @@ const (
 	scrStatus
 	scrDoctor
 	scrAuth
+	scrAsk
 	scrHelp
 )
 
@@ -105,7 +106,10 @@ type Model struct {
 	helpScroll   int
 	helpFrom     screen
 
-	authBuf []rune
+	authBuf   []rune
+	askBuf    []rune
+	askAnswer string
+	askScroll int
 
 	loading bool
 	loadMsg string
@@ -211,6 +215,11 @@ type doctorMsg struct {
 	text string
 	err  error
 }
+type askMsg struct {
+	gen    int
+	answer string
+	err    error
+}
 type tokenMsg struct {
 	gen int
 	err error
@@ -254,6 +263,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onStatus(msg)
 	case doctorMsg:
 		return m.onDoctor(msg)
+	case askMsg:
+		return m.onAsk(msg)
 	case tokenMsg:
 		return m.onToken(msg)
 	case clearedMsg:
@@ -270,6 +281,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.screen == scrAuth {
 		return m.authKey(msg)
+	}
+	if m.screen == scrAsk && m.askAnswer == "" && !m.loading {
+		return m.askKey(msg)
 	}
 	if msg.Paste || (msg.Type == tea.KeyRunes && len(msg.Runes) > 1) {
 		return m, nil
@@ -318,6 +332,8 @@ func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.statusKey(msg.String())
 	case scrDoctor:
 		return m.scrollKey(msg.String(), &m.doctorScroll, m.doctor)
+	case scrAsk:
+		return m.askAnswerKey(msg.String())
 	case scrHelp:
 		return m.scrollKey(msg.String(), &m.helpScroll, m.helpText)
 	default:
@@ -348,6 +364,12 @@ func (m *Model) homeKey(k string) (tea.Model, tea.Cmd) {
 		return m.openList("Loading requests...")
 	case "d":
 		return m.openDoctor()
+	case "k":
+		m.askBuf = nil
+		m.askAnswer = ""
+		m.askScroll = 0
+		m.push(scrAsk)
+		return m, nil
 	case "a":
 		m.authBuf = nil
 		m.push(scrAuth)
@@ -1130,6 +1152,78 @@ func (m *Model) scrollKey(k string, scroll *int, body string) (tea.Model, tea.Cm
 		}
 		m.pop()
 	}
+	return m, nil
+}
+
+func (m *Model) askKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "enter":
+		q := strings.TrimSpace(string(m.askBuf))
+		if q == "" {
+			m.err = "question is empty"
+			return m, nil
+		}
+		m.err = ""
+		m.loading = true
+		m.loadMsg = "Asking Cursor..."
+		gen := m.bump()
+		return m, func() tea.Msg {
+			answer, err := m.api.Ask(context.Background(), q)
+			return askMsg{gen: gen, answer: answer, err: err}
+		}
+	case "esc":
+		m.askBuf = nil
+		m.pop()
+		return m, nil
+	case "ctrl+c":
+		return m, tea.Quit
+	case "backspace", "ctrl+h":
+		if len(m.askBuf) > 0 {
+			m.askBuf = m.askBuf[:len(m.askBuf)-1]
+		}
+		return m, nil
+	default:
+		if msg.Type == tea.KeyRunes {
+			m.askBuf = append(m.askBuf, msg.Runes...)
+		}
+		return m, nil
+	}
+}
+
+func (m *Model) askAnswerKey(k string) (tea.Model, tea.Cmd) {
+	switch k {
+	case "up", "k":
+		if m.askScroll > 0 {
+			m.askScroll--
+		}
+	case "down", "j":
+		m.askScroll++
+	case "n":
+		m.askBuf = nil
+		m.askAnswer = ""
+		m.askScroll = 0
+		m.note = ""
+	case "esc":
+		m.askBuf = nil
+		m.askAnswer = ""
+		m.pop()
+	}
+	return m, nil
+}
+
+func (m *Model) onAsk(msg askMsg) (tea.Model, tea.Cmd) {
+	if msg.gen != m.gen {
+		return m, nil
+	}
+	m.loading = false
+	if msg.err != nil {
+		m.err = msg.err.Error()
+		m.note = "Cursor could not answer. Edit the question and press enter."
+		return m, nil
+	}
+	m.askAnswer = msg.answer
+	m.askScroll = 0
+	m.note = "Nothing was sent."
 	return m, nil
 }
 

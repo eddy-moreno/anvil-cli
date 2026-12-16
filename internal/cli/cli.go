@@ -91,6 +91,7 @@ func Execute(args []string, o Options) error {
 	root.AddCommand(o.solveCmd(&configDir, &dry))
 	root.AddCommand(o.statusCmd(&configDir, &dry))
 	root.AddCommand(o.doctorCmd(&configDir, &dry))
+	root.AddCommand(o.askCmd(&configDir, &dry))
 	root.AddCommand(o.authCmd(&configDir, &dry))
 	root.AddCommand(&cobra.Command{
 		Use:   "version",
@@ -474,6 +475,29 @@ func (o Options) statusCmd(dir *string, dry *bool) *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&yes, "yes", false, "also update the source")
 	return cmd
+}
+
+func (o Options) askCmd(dir *string, dry *bool) *cobra.Command {
+	return &cobra.Command{
+		Use:   "ask [question]",
+		Short: "Ask Cursor a general question. Nothing is sent to a source",
+		Args:  cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			q := strings.TrimSpace(strings.Join(args, " "))
+			if q == "" {
+				return errors.New("ask needs a question")
+			}
+			a, err := o.build(*dir, *dry, false)
+			if err != nil {
+				return err
+			}
+			text, err := a.Ask(context.Background(), q)
+			if text != "" {
+				fmt.Fprintln(cmd.OutOrStdout(), text)
+			}
+			return err
+		},
+	}
 }
 
 func (o Options) doctorCmd(dir *string, dry *bool) *cobra.Command {

@@ -489,6 +489,25 @@ func (a *App) DeleteToken() error {
 	return nil
 }
 
+// Ask sends a general question to the Cursor CLI. It does not read or change
+// Jira, Asana, Gmail, or Chat.
+func (a *App) Ask(ctx context.Context, question string) (string, error) {
+	question = strings.TrimSpace(question)
+	if question == "" {
+		return "", errors.New("question is empty")
+	}
+	prompt := fmt.Sprintf(`Answer this question for Eddy Moreno, IT Operations at Groupon.
+The question is complete. Do not ask for a file, a folder, or for the question again.
+Plain text. No preamble.
+
+%s`, question)
+	complete := a.CursorRun
+	if complete == nil {
+		complete = cursor.Run
+	}
+	return complete(ctx, prompt)
+}
+
 // Doctor checks the token, whoami, and tools/list.
 func (a *App) Doctor(ctx context.Context) (string, error) {
 	var b strings.Builder

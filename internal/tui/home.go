@@ -31,6 +31,6 @@ func HomeScreen() string {
 		"",
 		colorChoices("[3] show              [4] solve              [5] status", "[3] show", "[4] solve", "[5] status"),
 		"",
-		colorChoices("[d] doctor     [a] auth     [?] help     [q] quit", "[d] doctor", "[a] auth", "[?] help", "[q] quit"),
+		colorChoices("[k] ask     [d] doctor     [a] auth     [?] help     [q] quit", "[k] ask", "[d] doctor", "[a] auth", "[?] help", "[q] quit"),
 	}, "\n")
 }

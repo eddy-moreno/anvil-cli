@@ -14,6 +14,26 @@ import (
 	"github.com/eddy-moreno/anvil-cli/internal/store"
 )
 
+func TestAskUsesCursor(t *testing.T) {
+	var got string
+	a := &App{
+		CursorRun: func(_ context.Context, prompt string) (string, error) {
+			got = prompt
+			return "Use the guest network.", nil
+		},
+	}
+	text, err := a.Ask(context.Background(), "Which wifi for visitors?")
+	if err != nil || text != "Use the guest network." {
+		t.Fatal(text, err)
+	}
+	if !strings.Contains(got, "Which wifi for visitors?") || !strings.Contains(got, "Do not ask for a file") {
+		t.Fatal(got)
+	}
+	if _, err := a.Ask(context.Background(), "  "); err == nil {
+		t.Fatal("empty question")
+	}
+}
+
 func TestDraftCursorDoesNotCallFAI(t *testing.T) {
 	a := &App{
 		Config: config.Config{DraftWith: "cursor"},

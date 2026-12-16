@@ -12,6 +12,7 @@ const helpText = `anvil
 
 home
   1 list    2 triage    3 show    4 solve    5 status
+  k ask Cursor a general question
   d doctor  a auth      ? help    q quit
 
 list
@@ -80,6 +81,8 @@ func (m *Model) View() string {
 			b.WriteString(m.viewScroll(m.doctor, m.doctorScroll))
 		case scrAuth:
 			b.WriteString(m.viewAuth())
+		case scrAsk:
+			b.WriteString(m.viewAsk())
 		case scrHelp:
 			b.WriteString(m.viewScroll(m.helpText, m.helpScroll))
 		}
@@ -157,7 +160,7 @@ func (m *Model) helpLine() string {
 	var s string
 	switch m.screen {
 	case scrHome:
-		s = "1 list  2 triage  3 show  4 solve  5 status  d doctor  a auth  ? help  q quit"
+		s = "k ask  1 list  2 triage  3 show  4 solve  5 status  d doctor  q quit"
 	case scrList:
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
@@ -185,6 +188,12 @@ func (m *Model) helpLine() string {
 		}
 	case scrAuth:
 		s = "enter saves the token  esc cancel  ctrl+c quits"
+	case scrAsk:
+		if m.askAnswer == "" {
+			s = "type a question  enter asks  esc back"
+		} else {
+			s = "up/down scroll  n new question  esc back  q quit"
+		}
 	default:
 		s = "up/down scroll  esc back  q quit"
 	}
@@ -374,6 +383,26 @@ func (m *Model) viewStatus() string {
 	default:
 		fmt.Fprintf(&b, "Also update %s on %s?\n", m.detail.ID, m.detail.Source)
 	}
+	return b.String()
+}
+
+func (m *Model) viewAsk() string {
+	var b strings.Builder
+	b.WriteString("Ask Cursor\n\n")
+	b.WriteString("Nothing is sent to Jira, Asana, Gmail, or Chat.\n\n")
+	if m.askAnswer != "" {
+		b.WriteString("you asked\n")
+		b.WriteString(string(m.askBuf))
+		b.WriteString("\n\n")
+		b.WriteString(m.viewScroll(m.askAnswer, m.askScroll))
+		return b.String()
+	}
+	q := string(m.askBuf)
+	if q == "" {
+		q = "(type a question, then enter)"
+	}
+	b.WriteString(q)
+	b.WriteString("\n")
 	return b.String()
 }
 
