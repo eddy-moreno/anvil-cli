@@ -120,6 +120,65 @@ func TestClearTask(t *testing.T) {
 	}
 }
 
+func TestTextAutoReplyAndOwnMessage(t *testing.T) {
+	items := sampleItems()
+	items[0].Source = "gchat"
+	items[0].ID = "gchat:spaces/x/messages/1"
+	items[1].Mine = true
+	items[1].Requester = "Eddy Moreno"
+	f := &fakeAPI{items: items, draft: "do not use this"}
+	m := newSess(t, f)
+	m = press(t, m, "1")
+	if !strings.Contains(stripANSI(m.View()), "auto reply ready") {
+		t.Fatalf("list\n%s", m.View())
+	}
+	m = press(t, m, "s")
+	if m.screen != scrSolve || !strings.Contains(m.draft, "I got your message") || strings.Contains(m.draft, "do not use this") {
+		t.Fatalf("draft %q", m.draft)
+	}
+	m = press(t, m, "esc", "down", "s")
+	view := stripANSI(m.View())
+	if m.screen != scrList || !strings.Contains(m.note, "from you") || !strings.Contains(view, "you") {
+		t.Fatalf("note %q\n%s", m.note, view)
+	}
+}
+
+func TestRestoreClearedTask(t *testing.T) {
+	f := &fakeAPI{items: sampleItems()}
+	m := newSess(t, f)
+	m = press(t, m, "1", "x", "x", "z")
+	view := stripANSI(m.View())
+	if strings.Contains(view, "jira:OPS-1") {
+		t.Fatalf("older clear came back first\n%s", view)
+	}
+	if !strings.Contains(view, "asana:9001") {
+		t.Fatalf("last cleared task was not restored\n%s", view)
+	}
+	m = press(t, m, "z")
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "jira:OPS-1") || !strings.Contains(view, "asana:9001") {
+		t.Fatalf("both tasks should be back\n%s", view)
+	}
+	if len(f.status) != 4 {
+		t.Fatalf("status %#v", f.status)
+	}
+	for _, call := range f.status {
+		if call.remote {
+			t.Fatalf("source was updated: %#v", f.status)
+		}
+	}
+	if f.status[2].id != "asana:9001" || f.status[2].status != model.StatusPending {
+		t.Fatalf("restore status %#v", f.status)
+	}
+	if f.status[3].id != "jira:OPS-1" || f.status[3].status != model.StatusPending {
+		t.Fatalf("restore status %#v", f.status)
+	}
+	m = press(t, m, "z")
+	if m.note != "Nothing to restore." {
+		t.Fatalf("note %q", m.note)
+	}
+}
+
 func TestArrangeByDateCategoryStatus(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	items := sampleItems()

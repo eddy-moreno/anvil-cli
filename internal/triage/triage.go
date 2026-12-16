@@ -96,6 +96,16 @@ func IsStarter(it model.Item, body string) bool {
 	return body == first
 }
 
+// IsText reports a chat message or an email, the requests that get an auto reply.
+func IsText(it model.Item) bool {
+	return it.Source == "gchat" || it.Source == "gmail"
+}
+
+// Ack is the prepared reply for a text. It is not sent until the user confirms.
+func Ack(it model.Item) string {
+	return "Hi " + firstName(it.Requester) + ",\n\nI got your message. I'll reply shortly.\n"
+}
+
 // Ready is a reply Eddy can send or edit without waiting on a model.
 func Ready(it model.Item) string {
 	name := firstName(it.Requester)

@@ -5,6 +5,22 @@ import (
 	"time"
 )
 
+func TestFromMe(t *testing.T) {
+	eddy := Item{Requester: "Eddy Moreno", ReplyTo: "emoreno@groupon.com"}
+	if !FromMe(eddy, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("same name")
+	}
+	if !FromMe(Item{ReplyTo: "emoreno@groupon.com"}, "", "emoreno@groupon.com") {
+		t.Fatal("same email")
+	}
+	if FromMe(Item{Requester: "Eddy"}, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("first name is not enough")
+	}
+	if FromMe(Item{Requester: "Ada Lovelace", ReplyTo: "ada@groupon.com"}, "Eddy Moreno", "emoreno@groupon.com") {
+		t.Fatal("someone else")
+	}
+}
+
 func TestSplitID(t *testing.T) {
 	src, native, err := SplitID("gchat:spaces/AAA/messages/1")
 	if err != nil || src != "gchat" || native != "spaces/AAA/messages/1" {

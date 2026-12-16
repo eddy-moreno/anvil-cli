@@ -309,6 +309,10 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if it.Mine {
+				fmt.Fprintln(cmd.OutOrStdout(), "This request is from you. No reply was prepared.")
+				return nil
+			}
 			supplied := strings.TrimSpace(bodyFile) != ""
 			var body string
 			if supplied {
@@ -317,6 +321,9 @@ func (o Options) solveCmd(dir *string, dry *bool) *cobra.Command {
 					return err
 				}
 				body = string(b)
+			} else if triage.IsText(it) {
+				body = triage.Ack(it)
+				fmt.Fprintln(cmd.OutOrStdout(), "Auto reply is ready. Nothing is sent until you confirm.")
 			} else {
 				draft, err := a.Draft(context.Background(), it)
 				if err != nil {

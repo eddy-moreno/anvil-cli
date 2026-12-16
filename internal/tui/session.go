@@ -69,15 +69,16 @@ type Model struct {
 	mode          listMode
 	gen           int
 
-	items    []model.Item
-	cursor   int
-	top      int
-	warnings []string
-	filter   model.Filter
-	filterOn bool
-	arrange  arrangeMode
-	cleared  map[string]bool
-	field    int
+	items      []model.Item
+	cursor     int
+	top        int
+	warnings   []string
+	filter     model.Filter
+	filterOn   bool
+	arrange    arrangeMode
+	cleared    map[string]bool
+	clearedLog []model.Item
+	field      int
 
 	detail       model.Item
 	detailScroll int
@@ -218,6 +219,10 @@ type clearedMsg struct {
 	id  string
 	err error
 }
+type restoredMsg struct {
+	item model.Item
+	err  error
+}
 type editedMsg struct {
 	path string
 	err  error
@@ -253,6 +258,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onToken(msg)
 	case clearedMsg:
 		return m.onCleared(msg)
+	case restoredMsg:
+		return m.onRestored(msg)
 	case editedMsg:
 		return m.onEdited(msg)
 	default:
@@ -480,6 +487,8 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		return m.assignQuick(k)
 	case "c":
 		return m.cycleCategory()
+	case "z":
+		return m.restoreCleared()
 	case "enter", "s":
 		it, ok := m.selected()
 		if !ok {
@@ -837,6 +846,21 @@ func mergeDetail(list, got model.Item) model.Item {
 }
 
 func (m *Model) openSolve(it model.Item) (tea.Model, tea.Cmd) {
+	if it.Mine {
+		m.note = "That one is from you. No reply was prepared."
+		return m, nil
+	}
+	if triage.IsText(it) {
+		m.detail = it
+		m.draft = triage.Ack(it)
+		m.draftEdited = false
+		m.draftScroll = 0
+		m.note = "Auto reply is ready. e edits it. y sends it. Nothing is sent until you confirm."
+		m.err = ""
+		m.loading = false
+		m.push(scrSolve)
+		return m, nil
+	}
 	m.detail = it
 	m.draft = triage.Ready(it)
 	m.draftEdited = false
@@ -1177,11 +1201,12 @@ func (m *Model) clearSelected() (tea.Model, tea.Cmd) {
 		m.cleared = map[string]bool{}
 	}
 	m.cleared[it.ID] = true
+	m.clearedLog = append(m.clearedLog, it)
 	title := it.Title
 	if title == "" {
 		title = it.ID
 	}
-	m.note = "Cleared " + title + ". Saved as completed here. The source was not changed."
+	m.note = "Cleared " + title + ". z brings it back. The source was not changed."
 	for m.screen != scrList && m.screen != scrHome && len(m.stack) > 0 {
 		m.pop()
 	}
@@ -1197,9 +1222,69 @@ func (m *Model) onCleared(msg clearedMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	delete(m.cleared, msg.id)
+	m.clearedLog = dropCleared(m.clearedLog, msg.id)
 	m.err = msg.err.Error()
 	m.note = ""
 	return m, nil
+}
+
+func (m *Model) restoreCleared() (tea.Model, tea.Cmd) {
+	if len(m.clearedLog) == 0 {
+		m.note = "Nothing to restore."
+		return m, nil
+	}
+	it := m.clearedLog[len(m.clearedLog)-1]
+	m.clearedLog = m.clearedLog[:len(m.clearedLog)-1]
+	delete(m.cleared, it.ID)
+	prev := it.Status
+	if prev == "" {
+		prev = model.StatusPending
+	}
+	for i := range m.items {
+		if m.items[i].ID == it.ID {
+			m.items[i].Status = prev
+		}
+	}
+	for i, row := range m.visible() {
+		if row.ID == it.ID {
+			m.cursor = i
+			break
+		}
+	}
+	m.pivot()
+	title := it.Title
+	if title == "" {
+		title = it.ID
+	}
+	m.note = "Restored " + title + " as " + string(prev) + ". The source was not changed."
+	return m, func() tea.Msg {
+		err := m.api.SetStatus(context.Background(), it, prev, false)
+		return restoredMsg{item: it, err: err}
+	}
+}
+
+func (m *Model) onRestored(msg restoredMsg) (tea.Model, tea.Cmd) {
+	if msg.err == nil {
+		return m, nil
+	}
+	if m.cleared == nil {
+		m.cleared = map[string]bool{}
+	}
+	m.cleared[msg.item.ID] = true
+	m.clearedLog = append(m.clearedLog, msg.item)
+	m.err = msg.err.Error()
+	m.note = ""
+	return m, nil
+}
+
+func dropCleared(log []model.Item, id string) []model.Item {
+	out := log[:0]
+	for _, it := range log {
+		if it.ID != id {
+			out = append(out, it)
+		}
+	}
+	return out
 }
 
 func (m *Model) loaded() []model.Item {
@@ -1473,13 +1558,20 @@ func row(sel bool, it model.Item, now time.Time, width int) string {
 		idW, clipRunes(it.ID, idW),
 		clipRunes(it.Source, 5),
 		titleW, clipRunes(it.Title, titleW),
-		whoW, clipRunes(it.Requester, whoW),
+		whoW, clipRunes(whoLabel(it), whoW),
 		model.Age(it.CreatedAt, now),
 		pri,
 		clipRunes(cat, 8),
 		it.Status,
 	)
 	return clipRunes(line, width)
+}
+
+func whoLabel(it model.Item) string {
+	if it.Mine {
+		return "you"
+	}
+	return it.Requester
 }
 
 func listHeader(width int) string {

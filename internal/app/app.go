@@ -48,11 +48,36 @@ type App struct {
 	tokenSource string
 	aiDown      bool
 	aiDownAt    time.Time
+	selfName    string
+	selfEmail   string
+	selfOK      bool
 	mu          sync.Mutex
 }
 
 // aiDownFor is how long a failed agent chat stays skipped before anvil tries again.
 const aiDownFor = 3 * time.Minute
+
+func (a *App) identity(ctx context.Context, c *fai.Client) (string, string) {
+	a.mu.Lock()
+	if a.selfOK {
+		name, email := a.selfName, a.selfEmail
+		a.mu.Unlock()
+		return name, email
+	}
+	a.mu.Unlock()
+	if c == nil {
+		return "", ""
+	}
+	id, err := c.WhoAmI(ctx, a.Config.Tools.WhoAmI)
+	if err != nil || (strings.TrimSpace(id.Name) == "" && strings.TrimSpace(id.Email) == "") {
+		return "", ""
+	}
+	a.mu.Lock()
+	a.selfName, a.selfEmail, a.selfOK = id.Name, id.Email, true
+	name, email := a.selfName, a.selfEmail
+	a.mu.Unlock()
+	return name, email
+}
 
 func (a *App) now() time.Time {
 	if a != nil && a.Now != nil {
@@ -251,6 +276,10 @@ func (a *App) List(ctx context.Context, f model.Filter) ([]model.Item, []string,
 		if ok == 0 && len(warns) > 0 {
 			return errors.New(strings.Join(warns, "; "))
 		}
+		name, email := a.identity(ctx, c)
+		for i := range items {
+			items[i].Mine = model.FromMe(items[i], name, email)
+		}
 		return nil
 	})
 	model.Sort(items)
@@ -274,6 +303,8 @@ func (a *App) Get(ctx context.Context, id string) (model.Item, error) {
 			return err
 		}
 		it = got
+		name, email := a.identity(ctx, c)
+		it.Mine = model.FromMe(it, name, email)
 		return nil
 	})
 	if err != nil {

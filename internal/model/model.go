@@ -66,6 +66,25 @@ type Item struct {
 	Space        string
 	// SourceStatus is the status the source reported, before a local override.
 	SourceStatus Status
+	// Mine is set when the requester is the signed-in user.
+	Mine bool
+}
+
+// FromMe reports whether the requester is the signed-in user.
+// A matching email wins. The display name matches only when it is the same
+// full name, so a shared first name is not treated as you.
+func FromMe(it Item, name, email string) bool {
+	email = strings.ToLower(strings.TrimSpace(email))
+	reply := strings.ToLower(strings.TrimSpace(it.ReplyTo))
+	who := strings.ToLower(strings.TrimSpace(it.Requester))
+	if email != "" && (reply == email || who == email || strings.Contains(who, "<"+email+">")) {
+		return true
+	}
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name != "" && who == name {
+		return true
+	}
+	return false
 }
 
 // Note is one message in a request's thread.

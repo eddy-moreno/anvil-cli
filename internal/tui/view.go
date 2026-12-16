@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/eddy-moreno/anvil-cli/internal/model"
+	"github.com/eddy-moreno/anvil-cli/internal/triage"
 )
 
 const helpText = `anvil
@@ -19,6 +20,9 @@ list
   1-4 set priority    c cycles category and saves it
   g arranges the list by date, then category, then status
   x clears the selected task (completed locally, source unchanged)
+  z restores the last cleared task, with the status it had before
+  a text from someone else opens with an auto reply; y still confirms
+  when who is you, no reply is prepared
   t triage         s solve          u status
   enter replies    o opens the request
   r refresh        esc back         q quit
@@ -158,7 +162,7 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "enter reply  g arrange  x clear  1-4 pri  esc back  q quit"
+			s = "enter reply  g arrange  x clear  z undo  1-4 pri  esc back  q quit"
 		}
 	case scrDetail:
 		s = "up/down scroll  t triage  s solve  u status  x clear  esc back  q quit"
@@ -224,6 +228,13 @@ func (m *Model) viewList() string {
 				b.WriteString(hint(extra))
 				b.WriteByte('\n')
 			}
+			if vis[i].Mine {
+				b.WriteString(hint("from you — no reply"))
+				b.WriteByte('\n')
+			} else if triage.IsText(vis[i]) {
+				b.WriteString(hint("auto reply ready — enter"))
+				b.WriteByte('\n')
+			}
 		}
 	}
 	return b.String()
@@ -276,7 +287,7 @@ func (m *Model) detailText() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s\n%s\n", it.ID, it.Title)
 	fmt.Fprintf(&b, "source %s\nrequester %s\nage %s\npriority %s\ncategory %s\nstatus %s",
-		it.Source, orDash(it.Requester), model.Age(it.CreatedAt, m.nowAt()), orDash(it.Priority), orDash(it.Category), orDash(string(it.Status)))
+		it.Source, orDash(whoLabel(it)), model.Age(it.CreatedAt, m.nowAt()), orDash(it.Priority), orDash(it.Category), orDash(string(it.Status)))
 	if it.NativeStatus != "" {
 		fmt.Fprintf(&b, " (source: %s)", it.NativeStatus)
 	}

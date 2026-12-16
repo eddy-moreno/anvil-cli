@@ -2,6 +2,7 @@ package triage
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/eddy-moreno/anvil-cli/internal/model"
@@ -50,6 +51,17 @@ func TestParseFence(t *testing.T) {
 	}
 	if got.Priority != "P1" || got.Category != "hardware" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+func TestAckForAText(t *testing.T) {
+	it := model.Item{Source: "gchat", Requester: "Ada Lovelace", Title: "Can you reset my VPN?"}
+	if !IsText(it) || IsText(model.Item{Source: "jira"}) {
+		t.Fatal("text detection")
+	}
+	got := Ack(it)
+	if !strings.Contains(got, "Hi Ada,") || !strings.Contains(got, "I got your message") {
+		t.Fatal(got)
 	}
 }
 
