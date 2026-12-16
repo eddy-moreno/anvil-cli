@@ -17,8 +17,8 @@ list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
   1-4 set priority    c cycles category and saves it
-  g groups the list by category
-  x clears the notices at the top
+  g arranges the list by date, then category, then status
+  x clears the selected task (completed locally, source unchanged)
   t triage         s solve          u status
   enter replies    o opens the request
   r refresh        esc back         q quit
@@ -158,10 +158,10 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "enter reply  g category  x clear  1-4 pri  esc back  q quit"
+			s = "enter reply  g arrange  x clear  1-4 pri  esc back  q quit"
 		}
 	case scrDetail:
-		s = "up/down scroll  t triage  s solve  u status  esc back  q quit"
+		s = "up/down scroll  t triage  s solve  u status  x clear  esc back  q quit"
 	case scrTriage:
 		if m.override {
 			s = "left/right change  up/down row  enter save  esc cancel"
@@ -169,7 +169,7 @@ func (m *Model) helpLine() string {
 			s = "a accept  o override  n skip  esc back  q quit"
 		}
 	case scrSolve:
-		s = "e edit  y send  n do not send  esc back  q quit"
+		s = "e edit  y send  n do not send  x clear  esc back  q quit"
 	case scrStatus:
 		switch m.statusStep {
 		case 1:
@@ -190,8 +190,8 @@ func (m *Model) helpLine() string {
 func (m *Model) viewList() string {
 	var b strings.Builder
 	vis := m.visible()
-	fmt.Fprintf(&b, "requests %d\n", len(vis))
-	b.WriteString(hint(sourceSummary(m.items, m.warnings)))
+	fmt.Fprintf(&b, "requests %d%s\n", len(vis), arrangeLabel(m.arrange))
+	b.WriteString(hint(sourceSummary(m.loaded(), m.warnings)))
 	b.WriteByte('\n')
 	b.WriteString(m.filterLine())
 	b.WriteByte('\n')
@@ -208,16 +208,10 @@ func (m *Model) viewList() string {
 	}
 	prev := ""
 	for i := m.top; i < end; i++ {
-		if m.byCategory {
-			cat := vis[i].Category
-			if cat == "" {
-				cat = "unset"
-			}
-			if cat != prev {
-				b.WriteString(hint(cat))
-				b.WriteByte('\n')
-				prev = cat
-			}
+		if label := m.groupLabel(vis[i]); label != "" && label != prev {
+			b.WriteString(hint(label))
+			b.WriteByte('\n')
+			prev = label
 		}
 		line := row(i == m.cursor, vis[i], m.nowAt(), m.cols())
 		if i == m.cursor {

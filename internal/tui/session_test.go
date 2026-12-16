@@ -101,28 +101,58 @@ func TestHomeSnapshot(t *testing.T) {
 	}
 }
 
-func TestGroupByCategoryAndClearNotices(t *testing.T) {
+func TestClearTask(t *testing.T) {
 	f := &fakeAPI{items: sampleItems()}
 	m := newSess(t, f)
-	m = press(t, m, "1")
-	m.warnings = []string{"gchat: rate limited"}
-	m.note = "Refreshing..."
-	m = press(t, m, "x")
-	if len(m.warnings) != 0 || m.note != "" {
-		t.Fatalf("notices stayed: %#v %q", m.warnings, m.note)
+	m = press(t, m, "1", "x")
+	view := stripANSI(m.View())
+	if strings.Contains(view, "jira:OPS-1") {
+		t.Fatalf("cleared task still listed\n%s", view)
+	}
+	if !strings.Contains(view, "New laptop") {
+		t.Fatalf("other task dropped\n%s", view)
+	}
+	if len(f.status) != 1 || f.status[0].status != model.StatusCompleted || f.status[0].remote {
+		t.Fatalf("status %#v", f.status)
+	}
+	if !strings.Contains(m.note, "source was not changed") {
+		t.Fatalf("note %q", m.note)
+	}
+}
+
+func TestArrangeByDateCategoryStatus(t *testing.T) {
+	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
+	items := sampleItems()
+	items = append(items, model.Item{
+		ID: "gmail:1", Source: "gmail", Title: "Badge done",
+		CreatedAt: now.Add(-2 * time.Hour), Status: model.StatusCompleted, Category: "access",
+	})
+	f := &fakeAPI{items: items}
+	m := newSess(t, f)
+	m = press(t, m, "1", "g")
+	view := stripANSI(m.View())
+	if !strings.Contains(view, "by date") || strings.Index(view, "Badge done") > strings.Index(view, "New laptop") {
+		t.Fatalf("not newest first\n%s", view)
+	}
+	if strings.Index(view, "yesterday") > strings.Index(view, "2026-12-12") {
+		t.Fatalf("date groups out of order\n%s", view)
 	}
 	m = press(t, m, "g")
-	view := stripANSI(m.View())
-	hardware := strings.Index(view, "hardware")
-	unset := strings.Index(view, "unset")
-	if hardware < 0 || unset < 0 || hardware > unset {
-		t.Fatalf("not grouped\n%s", view)
+	view = stripANSI(m.View())
+	access := lineNo(view, "access")
+	hardware := lineNo(view, "hardware")
+	unset := lineNo(view, "unset")
+	if !strings.Contains(view, "by category") || access < 0 || hardware < 0 || access > hardware || hardware > unset {
+		t.Fatalf("not by category\n%s", view)
 	}
-	if !strings.Contains(view, "onboarding/offboarding") && strings.Contains(view, "VPN access") {
-		// VPN has no category, so it is under unset. The heading must exist.
+	m = press(t, m, "g")
+	view = stripANSI(m.View())
+	if !strings.Contains(view, "by status") || lineNo(view, "pending") > lineNo(view, "completed") || lineNo(view, "pending") < 0 {
+		t.Fatalf("not by status\n%s", view)
 	}
-	if !m.byCategory {
-		t.Fatal("grouping did not turn on")
+	m = press(t, m, "g")
+	if strings.Contains(stripANSI(m.View()), "by status") || m.arrange != arrangeWork {
+		t.Fatalf("did not return to the normal list\n%s", m.View())
 	}
 }
 
@@ -563,6 +593,15 @@ func TestQuit(t *testing.T) {
 	if _, ok := cmd().(tea.QuitMsg); !ok {
 		t.Fatalf("%T", cmd())
 	}
+}
+
+func lineNo(view, label string) int {
+	for i, line := range strings.Split(view, "\n") {
+		if strings.TrimSpace(line) == label {
+			return i
+		}
+	}
+	return -1
 }
 
 // lf ignores the CRLF conversion Windows git applies to the golden file.

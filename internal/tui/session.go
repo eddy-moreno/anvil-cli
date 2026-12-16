@@ -40,6 +40,16 @@ const (
 	modeStatus
 )
 
+// arrangeMode is the list order. g cycles through these.
+type arrangeMode int
+
+const (
+	arrangeWork arrangeMode = iota
+	arrangeDate
+	arrangeCategory
+	arrangeStatus
+)
+
 // Options configures a session. Zero values are fine.
 type Options struct {
 	Now  func() time.Time
@@ -59,14 +69,15 @@ type Model struct {
 	mode          listMode
 	gen           int
 
-	items      []model.Item
-	cursor     int
-	top        int
-	warnings   []string
-	filter     model.Filter
-	filterOn   bool
-	byCategory bool
-	field      int
+	items    []model.Item
+	cursor   int
+	top      int
+	warnings []string
+	filter   model.Filter
+	filterOn bool
+	arrange  arrangeMode
+	cleared  map[string]bool
+	field    int
 
 	detail       model.Item
 	detailScroll int
@@ -203,6 +214,10 @@ type tokenMsg struct {
 	gen int
 	err error
 }
+type clearedMsg struct {
+	id  string
+	err error
+}
 type editedMsg struct {
 	path string
 	err  error
@@ -236,6 +251,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.onDoctor(msg)
 	case tokenMsg:
 		return m.onToken(msg)
+	case clearedMsg:
+		return m.onCleared(msg)
 	case editedMsg:
 		return m.onEdited(msg)
 	default:
@@ -256,6 +273,9 @@ func (m *Model) onKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	if msg.String() == "x" && m.screen != scrAuth {
+		if m.screen == scrList || m.screen == scrDetail || m.screen == scrSolve {
+			return m.clearSelected()
+		}
 		m.warnings = nil
 		m.err = ""
 		m.note = ""
@@ -476,12 +496,17 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 		}
 		return m.openDetail(it)
 	case "g":
-		m.byCategory = !m.byCategory
+		m.arrange = (m.arrange + 1) % (arrangeStatus + 1)
 		m.cursor, m.top = 0, 0
-		if m.byCategory {
-			m.note = "Grouped by category. g goes back to the normal list."
-		} else {
-			m.note = ""
+		switch m.arrange {
+		case arrangeDate:
+			m.note = "Arranged by date, newest first. g for category."
+		case arrangeCategory:
+			m.note = "Arranged by category. g for status."
+		case arrangeStatus:
+			m.note = "Arranged by status. g for the normal list."
+		default:
+			m.note = "Arranged by priority. Pending work is first."
 		}
 	case "t":
 		it, ok := m.selected()
@@ -1133,20 +1158,167 @@ func (m *Model) onToken(msg tokenMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m *Model) clearSelected() (tea.Model, tea.Cmd) {
+	var it model.Item
+	var ok bool
+	if m.screen == scrList {
+		it, ok = m.selected()
+	} else if m.detail.ID != "" {
+		it, ok = m.detail, true
+	}
+	if !ok {
+		return m, nil
+	}
+	if m.dry {
+		m.note = "dry-run: task was not cleared"
+		return m, nil
+	}
+	if m.cleared == nil {
+		m.cleared = map[string]bool{}
+	}
+	m.cleared[it.ID] = true
+	title := it.Title
+	if title == "" {
+		title = it.ID
+	}
+	m.note = "Cleared " + title + ". Saved as completed here. The source was not changed."
+	for m.screen != scrList && m.screen != scrHome && len(m.stack) > 0 {
+		m.pop()
+	}
+	m.pivot()
+	return m, func() tea.Msg {
+		err := m.api.SetStatus(context.Background(), it, model.StatusCompleted, false)
+		return clearedMsg{id: it.ID, err: err}
+	}
+}
+
+func (m *Model) onCleared(msg clearedMsg) (tea.Model, tea.Cmd) {
+	if msg.err == nil {
+		return m, nil
+	}
+	delete(m.cleared, msg.id)
+	m.err = msg.err.Error()
+	m.note = ""
+	return m, nil
+}
+
+func (m *Model) loaded() []model.Item {
+	if len(m.cleared) == 0 {
+		return m.items
+	}
+	out := make([]model.Item, 0, len(m.items))
+	for _, it := range m.items {
+		if !m.cleared[it.ID] {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
 func (m *Model) visible() []model.Item {
 	var out []model.Item
-	for _, it := range m.items {
+	for _, it := range m.loaded() {
 		if m.filter.Match(it) {
 			out = append(out, it)
 		}
 	}
-	if !m.byCategory {
-		return out
+	switch m.arrange {
+	case arrangeDate:
+		sort.SliceStable(out, func(i, j int) bool {
+			return newerThan(out[i], out[j])
+		})
+	case arrangeCategory:
+		sort.SliceStable(out, func(i, j int) bool {
+			if catRank(out[i].Category) != catRank(out[j].Category) {
+				return catRank(out[i].Category) < catRank(out[j].Category)
+			}
+			return newerThan(out[i], out[j])
+		})
+	case arrangeStatus:
+		sort.SliceStable(out, func(i, j int) bool {
+			if statusRank(out[i].Status) != statusRank(out[j].Status) {
+				return statusRank(out[i].Status) < statusRank(out[j].Status)
+			}
+			return newerThan(out[i], out[j])
+		})
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		return catRank(out[i].Category) < catRank(out[j].Category)
-	})
 	return out
+}
+
+func newerThan(a, b model.Item) bool {
+	if a.CreatedAt.Equal(b.CreatedAt) {
+		return a.ID < b.ID
+	}
+	if a.CreatedAt.IsZero() {
+		return false
+	}
+	if b.CreatedAt.IsZero() {
+		return true
+	}
+	return a.CreatedAt.After(b.CreatedAt)
+}
+
+func statusRank(s model.Status) int {
+	switch s {
+	case model.StatusPending:
+		return 0
+	case model.StatusNeedsRevision:
+		return 1
+	case model.StatusCompleted:
+		return 2
+	default:
+		return 3
+	}
+}
+
+func arrangeLabel(mode arrangeMode) string {
+	switch mode {
+	case arrangeDate:
+		return "  by date"
+	case arrangeCategory:
+		return "  by category"
+	case arrangeStatus:
+		return "  by status"
+	default:
+		return ""
+	}
+}
+
+func (m *Model) groupLabel(it model.Item) string {
+	switch m.arrange {
+	case arrangeCategory:
+		cat := model.CanonicalCategory(it.Category)
+		if cat == "" {
+			return "unset"
+		}
+		return cat
+	case arrangeStatus:
+		if it.Status == "" {
+			return "unset"
+		}
+		return string(it.Status)
+	case arrangeDate:
+		return dateBucket(it.CreatedAt, m.nowAt())
+	default:
+		return ""
+	}
+}
+
+func dateBucket(when, now time.Time) string {
+	if when.IsZero() {
+		return "no date"
+	}
+	when, now = when.UTC(), now.UTC()
+	day := time.Date(when.Year(), when.Month(), when.Day(), 0, 0, 0, 0, time.UTC)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	switch {
+	case day.Equal(today):
+		return "today"
+	case day.Equal(today.AddDate(0, 0, -1)):
+		return "yesterday"
+	default:
+		return day.Format("2006-01-02")
+	}
 }
 
 func catRank(category string) int {
