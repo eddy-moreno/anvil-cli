@@ -582,7 +582,7 @@ func (a *App) writeDraftStatus(b *strings.Builder) {
 		fmt.Fprintf(b, "  cursor cli: %s\n", bin)
 		return
 	}
-	b.WriteString("  cursor cli: not on PATH (install the Cursor CLI, then run agent login)\n")
+	fmt.Fprintf(b, "  cursor cli: not on PATH. %s\n", cursor.InstallHint())
 }
 
 // credentialNote warns only when whoami reports a credential that is not a

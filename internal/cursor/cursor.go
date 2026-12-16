@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -20,25 +22,55 @@ import (
 // DefaultTimeout is how long a draft may run when the caller set no deadline.
 const DefaultTimeout = 3 * time.Minute
 
-// Bin is the Cursor CLI to run. ANVIL_CURSOR wins. Otherwise the first of
-// agent and cursor-agent that is on PATH.
+// Bin is the Cursor CLI to run. ANVIL_CURSOR wins. Otherwise cursor-agent,
+// then agent, on PATH. A normal install is also checked when the process
+// was started before that folder was added to PATH.
 func Bin() string {
 	if b := strings.TrimSpace(os.Getenv("ANVIL_CURSOR")); b != "" {
 		return b
 	}
-	for _, name := range []string{"agent", "cursor-agent"} {
+	for _, name := range []string{"cursor-agent", "agent"} {
 		if p, err := exec.LookPath(name); err == nil {
+			return p
+		}
+	}
+	for _, p := range installCandidates() {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
 			return p
 		}
 	}
 	return ""
 }
 
+// installCandidates are the folders the official installer uses.
+func installCandidates() []string {
+	var out []string
+	if local := strings.TrimSpace(os.Getenv("LOCALAPPDATA")); local != "" {
+		for _, name := range []string{"cursor-agent.exe", "agent.exe", "cursor-agent.cmd", "agent.cmd"} {
+			out = append(out, filepath.Join(local, "cursor-agent", name))
+		}
+	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, name := range []string{"cursor-agent", "agent"} {
+			out = append(out, filepath.Join(home, ".local", "bin", name))
+		}
+	}
+	return out
+}
+
+// InstallHint is the command that installs the CLI on this operating system.
+func InstallHint() string {
+	if runtime.GOOS == "windows" {
+		return "In PowerShell run: irm 'https://cursor.com/install?win32=true' | iex    Then open a new window and run: agent login"
+	}
+	return "Run: curl https://cursor.com/install -fsS | bash    Then run: agent login"
+}
+
 // Run sends prompt to the Cursor CLI and returns the reply text.
 func Run(ctx context.Context, prompt string) (string, error) {
 	bin := Bin()
 	if bin == "" {
-		return "", fmt.Errorf("%w: Cursor CLI is not on PATH. Install it, then run agent login", model.ErrCursor)
+		return "", fmt.Errorf("%w: Cursor CLI is not on PATH. %s", model.ErrCursor, InstallHint())
 	}
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
@@ -56,7 +88,7 @@ func Run(ctx context.Context, prompt string) (string, error) {
 	if err := os.WriteFile(filepathJoin(dir, "request.txt"), []byte(prompt), 0o600); err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, bin, "--print", "--output-format", "text", "--trust", fitPrompt(prompt))
+	cmd := command(ctx, bin, "--print", "--output-format", "text", "--trust", fitPrompt(prompt))
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(prompt)
 	cmd.Env = scrub(os.Environ())
@@ -128,12 +160,36 @@ func Notice(err error, interactive bool) string {
 	s := err.Error()
 	switch {
 	case strings.Contains(s, "not on PATH"):
-		return "Cursor CLI is not on PATH. Install it and run agent login. " + tail
+		return "Cursor CLI is not on PATH. " + InstallHint() + " " + tail
 	case strings.Contains(s, "not logged in"):
 		return "Cursor CLI is not logged in. Run agent login. " + tail
 	default:
 		return "Cursor couldn't draft this reply. " + tail
 	}
+}
+
+// command starts the CLI. A Windows .cmd launcher has to go through cmd.exe.
+func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		ext := strings.ToLower(filepath.Ext(bin))
+		if ext == ".cmd" || ext == ".bat" {
+			com := os.Getenv("ComSpec")
+			if com == "" {
+				com = "cmd.exe"
+			}
+			return exec.CommandContext(ctx, com, "/c", quoteCmd(bin, args))
+		}
+	}
+	return exec.CommandContext(ctx, bin, args...)
+}
+
+func quoteCmd(bin string, args []string) string {
+	parts := make([]string, 0, 1+len(args))
+	parts = append(parts, `"`+bin+`"`)
+	for _, a := range args {
+		parts = append(parts, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+	}
+	return strings.Join(parts, " ")
 }
 
 func scrub(env []string) []string {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -71,6 +72,8 @@ func TestRunMissingCLI(t *testing.T) {
 	t.Setenv("ANVIL_CURSOR", "")
 	os.Unsetenv("ANVIL_CURSOR")
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("LOCALAPPDATA", t.TempDir())
 	_, err := Run(context.Background(), "title: VPN access")
 	if !strings.Contains(err.Error(), "not on PATH") {
 		t.Fatal(err)
@@ -78,8 +81,29 @@ func TestRunMissingCLI(t *testing.T) {
 	if !errors.Is(err, model.ErrCursor) {
 		t.Fatal(err)
 	}
-	if !strings.Contains(Notice(err, true), "not on PATH") {
-		t.Fatal(Notice(err, true))
+	note := Notice(err, true)
+	if !strings.Contains(note, "not on PATH") || !strings.Contains(note, "agent login") {
+		t.Fatal(note)
+	}
+}
+
+func TestBinFindsInstallDir(t *testing.T) {
+	t.Setenv("ANVIL_CURSOR", "")
+	os.Unsetenv("ANVIL_CURSOR")
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	dir := filepath.Join(local, "cursor-agent")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bin := filepath.Join(dir, "agent.exe")
+	if err := os.WriteFile(bin, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := Bin(); got != bin {
+		t.Fatalf("Bin() = %q, want %q", got, bin)
 	}
 }
 
