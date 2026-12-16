@@ -191,19 +191,15 @@ func Notice(err error, interactive bool) string {
 	}
 }
 
-// command starts the CLI. A Windows .cmd launcher has to go through cmd.exe.
-func command(ctx context.Context, bin string, args ...string) *exec.Cmd {
-	if runtime.GOOS == "windows" {
-		ext := strings.ToLower(filepath.Ext(bin))
-		if ext == ".cmd" || ext == ".bat" {
-			com := os.Getenv("ComSpec")
-			if com == "" {
-				com = "cmd.exe"
-			}
-			return exec.CommandContext(ctx, com, "/c", quoteCmd(bin, args))
-		}
+// windowsCmdLine is the raw command line for a .cmd launcher.
+// cmd.exe strips one pair of surrounding quotes when /s is set, so the
+// whole command is wrapped once more. Without that, a quoted path is run
+// as a program name that includes the quote characters.
+func windowsCmdLine(com, bin string, args []string) string {
+	if com == "" {
+		com = `C:\Windows\System32\cmd.exe`
 	}
-	return exec.CommandContext(ctx, bin, args...)
+	return com + ` /s /c "` + quoteCmd(bin, args) + `"`
 }
 
 func quoteCmd(bin string, args []string) string {

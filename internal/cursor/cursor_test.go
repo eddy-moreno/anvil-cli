@@ -123,6 +123,22 @@ func TestFailureDetailKeepsTheCLIMessage(t *testing.T) {
 	}
 }
 
+func TestWindowsCmdLineKeepsThePath(t *testing.T) {
+	bin := `C:\Users\eesequielmorenobenav\AppData\Local\cursor-agent\cursor-agent.cmd`
+	line := windowsCmdLine(`C:\Windows\System32\cmd.exe`, bin, []string{"--print", "hi"})
+	if !strings.Contains(line, "/s /c ") {
+		t.Fatal(line)
+	}
+	if strings.Contains(line, `'"C:`) || !strings.Contains(line, bin) {
+		t.Fatal(line)
+	}
+	// /s strips the outer quotes and leaves a properly quoted program path.
+	inner := strings.TrimPrefix(line, `C:\Windows\System32\cmd.exe /s /c `)
+	if !strings.HasPrefix(inner, `""`+bin+`"`) {
+		t.Fatal(inner)
+	}
+}
+
 func TestFlatPromptIsOneLine(t *testing.T) {
 	got := flatPrompt("title: VPN access\nbody: \"Please enable\"")
 	if strings.Contains(got, "\n") || !strings.Contains(got, "VPN access") {
