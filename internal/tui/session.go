@@ -70,17 +70,18 @@ type Model struct {
 	mode          listMode
 	gen           int
 
-	items      []model.Item
-	cursor     int
-	top        int
-	warnings   []string
-	filter     model.Filter
-	filterOn   bool
-	arrange    arrangeMode
-	cleared    map[string]bool
-	clearedLog []model.Item
-	finishID   string
-	field      int
+	items        []model.Item
+	cursor       int
+	top          int
+	warnings     []string
+	filter       model.Filter
+	filterOn     bool
+	arrange      arrangeMode
+	cleared      map[string]bool
+	clearedLog   []model.Item
+	finishID     string
+	finishStatus model.Status
+	field        int
 
 	detail       model.Item
 	detailScroll int
@@ -229,6 +230,7 @@ type finishMsg struct {
 	gen    int
 	id     string
 	source string
+	status model.Status
 	err    error
 }
 type clearedMsg struct {
@@ -704,6 +706,12 @@ func (m *Model) askFinish() (tea.Model, tea.Cmd) {
 	if title == "" {
 		title = it.ID
 	}
+	if it.Status == model.StatusCompleted {
+		m.finishStatus = model.StatusPending
+		m.note = "Open \"" + title + "\" again in " + it.Source + "? y confirms. n cancels."
+		return m, nil
+	}
+	m.finishStatus = model.StatusCompleted
 	m.note = "Mark \"" + title + "\" completed in " + it.Source + "? y confirms. n cancels."
 	return m, nil
 }
@@ -723,16 +731,24 @@ func (m *Model) confirmFinish() (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.detail = it
+	st := m.finishStatus
+	if st == "" {
+		st = model.StatusCompleted
+	}
 	if m.dry {
-		m.note = "dry-run: it was not completed in " + it.Source
+		m.note = "dry-run: " + it.Source + " was not changed"
 		return m, nil
 	}
 	m.loading = true
-	m.loadMsg = "Completing in " + it.Source + "..."
+	if st == model.StatusCompleted {
+		m.loadMsg = "Completing in " + it.Source + "..."
+	} else {
+		m.loadMsg = "Opening again in " + it.Source + "..."
+	}
 	gen := m.bump()
 	return m, func() tea.Msg {
-		err := m.api.SetStatus(context.Background(), it, model.StatusCompleted, true)
-		return finishMsg{gen: gen, id: it.ID, source: it.Source, err: err}
+		err := m.api.SetStatus(context.Background(), it, st, true)
+		return finishMsg{gen: gen, id: it.ID, source: it.Source, status: st, err: err}
 	}
 }
 
@@ -745,9 +761,17 @@ func (m *Model) onFinish(msg finishMsg) (tea.Model, tea.Cmd) {
 		m.err = msg.err.Error()
 		return m, nil
 	}
+	st := msg.status
+	if st == "" {
+		st = model.StatusCompleted
+	}
 	m.detail.ID = msg.id
-	m.applyLocalStatus(model.StatusCompleted)
-	m.note = "Completed in " + msg.source + "."
+	m.applyLocalStatus(st)
+	if st == model.StatusCompleted {
+		m.note = "Completed in " + msg.source + "."
+	} else {
+		m.note = "Opened again in " + msg.source + ". It is pending."
+	}
 	return m, nil
 }
 

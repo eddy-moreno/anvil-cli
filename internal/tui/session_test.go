@@ -185,6 +185,13 @@ func TestFinishCompletesInTheSource(t *testing.T) {
 	if !strings.Contains(m.note, "Completed in asana") {
 		t.Fatalf("note %q", m.note)
 	}
+	m = press(t, m, "f", "y")
+	if len(f.status) != 2 || !f.status[1].remote || f.status[1].status != model.StatusPending {
+		t.Fatalf("reopen %#v", f.status)
+	}
+	if !strings.Contains(m.note, "Opened again") {
+		t.Fatalf("note %q", m.note)
+	}
 }
 
 func TestNoReplyToOwnComment(t *testing.T) {

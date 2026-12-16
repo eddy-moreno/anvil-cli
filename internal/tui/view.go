@@ -22,6 +22,7 @@ list
   p filters by priority    v filters by category    / edits every filter
   g arranges the list by date, then category, then status
   f marks the task completed in Asana or Jira, after you confirm
+  f again on a completed task opens it, after you confirm
   x clears the selected task (completed locally, source unchanged)
   z restores the last cleared task, with the status it had before
   a text is read and a reply is prepared from it; y still confirms
