@@ -376,15 +376,19 @@ func TestWideListShowsTitleAndBody(t *testing.T) {
 	items[0].Title = "Madrid, Spain office badge request for Eddy"
 	items[0].Body = "Need a badge before Friday for the Madrid visit"
 	items[0].Requester = "Malgorzata Kowalska"
+	items[0].Category = "onboarding/offboarding"
+	items[0].Priority = "P1"
 	f := &fakeAPI{items: items}
 	m := newSess(t, f)
-	m.width = 140
+	m.width = 80
 	m = press(t, m, "1")
 	view := stripANSI(m.View())
 	for _, want := range []string{
 		"Madrid, Spain office badge request for Eddy",
-		"Need a badge before Friday for the Madrid visit",
-		"Malgorzata Kowalska",
+		"Malgorzata",
+		"Kowalska",
+		"priority P1",
+		"category onboarding/offboarding",
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("list missing %q\n%s", want, view)

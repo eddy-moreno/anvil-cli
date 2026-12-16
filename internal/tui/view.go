@@ -233,8 +233,10 @@ func (m *Model) viewList() string {
 			prev = label
 		}
 		if i == m.cursor {
-			b.WriteString(option(">") + "\n")
-			b.WriteString(m.selectedInfo(vis[i]))
+			for _, line := range wrapBlock(menuLine(vis[i], m.nowAt()), m.cols()) {
+				b.WriteString(option(line))
+				b.WriteByte('\n')
+			}
 			if vis[i].Mine && triage.IsText(vis[i]) {
 				b.WriteString(hint("from you — no reply"))
 				b.WriteByte('\n')
@@ -291,41 +293,6 @@ func filterChoice(key, word, value string, on bool) string {
 		return label
 	}
 	return option(key) + " " + label
-}
-
-func (m *Model) selectedInfo(it model.Item) string {
-	pri := it.Priority
-	if pri == "" {
-		pri = "unset"
-	}
-	cat := it.Category
-	if cat == "" {
-		cat = "unset"
-	}
-	lines := []string{
-		"id " + it.ID,
-		"title " + it.Title,
-		"who " + whoLabel(it),
-		"source " + it.Source,
-		"priority " + pri,
-		"category " + cat,
-		"status " + string(it.Status),
-		"age " + model.Age(it.CreatedAt, m.nowAt()),
-	}
-	if it.URL != "" {
-		lines = append(lines, "link "+it.URL)
-	}
-	if body := strings.TrimSpace(it.Body); body != "" {
-		lines = append(lines, body)
-	}
-	var b strings.Builder
-	for _, line := range lines {
-		for _, wrapped := range wrapBlock(line, m.cols()) {
-			b.WriteString(hint(wrapped))
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
 }
 
 func (m *Model) detailText() string {

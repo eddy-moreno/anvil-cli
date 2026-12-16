@@ -1827,9 +1827,24 @@ func whoLabel(it model.Item) string {
 
 func listHeader(width int) string {
 	idW, titleW, whoW := listColumns(width)
-	line := fmt.Sprintf("  %-*s %-5s %-*s %-*s %3s %-2s %-8s %s",
-		idW, "id", "src", titleW, "title", whoW, "who", "age", "pr", "category", "status")
-	return clipRunes(line, width)
+	line := fmt.Sprintf("  %-*s %-5s %-*s %-*s %3s priority category status",
+		idW, "id", "src", titleW, "title", whoW, "who", "age")
+	return line
+}
+
+// menuLine is the highlighted list row. Category and priority are written
+// in full, and nothing is cut off with an ellipsis.
+func menuLine(it model.Item, now time.Time) string {
+	pri := it.Priority
+	if pri == "" {
+		pri = "-"
+	}
+	cat := it.Category
+	if cat == "" {
+		cat = "-"
+	}
+	return fmt.Sprintf("> %s  %s  %s  %s  %s  priority %s  category %s  %s",
+		it.ID, it.Source, it.Title, whoLabel(it), model.Age(it.CreatedAt, now), pri, cat, it.Status)
 }
 
 func listColumns(width int) (idW, titleW, whoW int) {
