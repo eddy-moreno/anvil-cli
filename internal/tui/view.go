@@ -18,9 +18,10 @@ home
 list
   up/down move     enter opens, or drafts, or sets status
   / filter         left/right choose a field, up/down changes it
-  1-4 set priority    c cycles category and saves it
-  f opens the filter for priority and category
-  p steps the priority filter without opening it
+  1-4 set the priority on the selected task
+  c filters by category
+  p filters by priority
+  f opens the filter so you can change either one
   g arranges the list by date, then category, then status
   d marks the task completed in Asana or Jira, after you confirm
   d again on a completed task opens it, after you confirm
@@ -170,7 +171,7 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "f filter  p pri  d done  enter reply  x clear  z undo  esc back"
+			s = "c category  p priority  f filter  d done  enter reply  esc back"
 		}
 	case scrDetail:
 		s = "d done  s solve  u status  x clear  esc back  q quit"
@@ -231,17 +232,9 @@ func (m *Model) viewList() string {
 			b.WriteByte('\n')
 			prev = label
 		}
-		line := row(i == m.cursor, vis[i], m.nowAt(), m.cols())
 		if i == m.cursor {
-			line = option(line)
-		}
-		b.WriteString(line)
-		b.WriteByte('\n')
-		if i == m.cursor {
-			if extra := rowExtra(vis[i], m.cols()); extra != "" {
-				b.WriteString(hint(extra))
-				b.WriteByte('\n')
-			}
+			b.WriteString(option(">") + "\n")
+			b.WriteString(m.selectedInfo(vis[i]))
 			if vis[i].Mine && triage.IsText(vis[i]) {
 				b.WriteString(hint("from you — no reply"))
 				b.WriteByte('\n')
@@ -249,7 +242,10 @@ func (m *Model) viewList() string {
 				b.WriteString(hint("auto reply ready — enter"))
 				b.WriteByte('\n')
 			}
+			continue
 		}
+		b.WriteString(row(false, vis[i], m.nowAt(), m.cols()))
+		b.WriteByte('\n')
 	}
 	return b.String()
 }
@@ -277,23 +273,59 @@ func sourceSummary(items []model.Item, warns []string) string {
 }
 
 func (m *Model) filterLine() string {
-	labels := []string{"source", "status", "priority", "category"}
-	vals := []string{m.filter.Source, m.filter.Status, m.filter.Priority, m.filter.Category}
-	parts := make([]string, len(labels))
-	for i := range labels {
-		shown := show(vals[i])
-		label := labels[i] + " " + shown
-		if m.filterOn && i == m.field {
-			parts[i] = active(labels[i] + " [" + shown + "]")
-		} else {
-			parts[i] = option(label)
+	parts := []string{
+		filterChoice("c", "category", show(m.filter.Category), m.filterOn && m.field == 3),
+		filterChoice("p", "priority", show(m.filter.Priority), m.filterOn && m.field == 2),
+		filterChoice("", "source", show(m.filter.Source), m.filterOn && m.field == 0),
+		filterChoice("", "status", show(m.filter.Status), m.filterOn && m.field == 1),
+	}
+	return strings.Join(parts, "  ")
+}
+
+func filterChoice(key, word, value string, on bool) string {
+	label := word + " " + value
+	if on {
+		label = active(label)
+	}
+	if key == "" {
+		return label
+	}
+	return option(key) + " " + label
+}
+
+func (m *Model) selectedInfo(it model.Item) string {
+	pri := it.Priority
+	if pri == "" {
+		pri = "unset"
+	}
+	cat := it.Category
+	if cat == "" {
+		cat = "unset"
+	}
+	lines := []string{
+		"id " + it.ID,
+		"title " + it.Title,
+		"who " + whoLabel(it),
+		"source " + it.Source,
+		"priority " + pri,
+		"category " + cat,
+		"status " + string(it.Status),
+		"age " + model.Age(it.CreatedAt, m.nowAt()),
+	}
+	if it.URL != "" {
+		lines = append(lines, "link "+it.URL)
+	}
+	if body := strings.TrimSpace(it.Body); body != "" {
+		lines = append(lines, body)
+	}
+	var b strings.Builder
+	for _, line := range lines {
+		for _, wrapped := range wrapBlock(line, m.cols()) {
+			b.WriteString(hint(wrapped))
+			b.WriteByte('\n')
 		}
 	}
-	line := strings.Join(parts, "  ")
-	if runeLen(stripANSI(line)) <= m.cols() {
-		return line
-	}
-	return clipRunes(stripANSI(line), m.cols())
+	return b.String()
 }
 
 func (m *Model) detailText() string {

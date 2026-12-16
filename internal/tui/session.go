@@ -519,7 +519,9 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "1", "2", "3", "4":
 		return m.assignQuick(k)
 	case "c":
-		return m.cycleCategory()
+		m.field = 3
+		m.cycleFilter(1)
+		m.note = "Category " + show(m.filter.Category) + ". c for the next."
 	case "z":
 		return m.restoreCleared()
 	case "d":
@@ -580,7 +582,7 @@ func (m *Model) listKey(k string) (tea.Model, tea.Cmd) {
 	case "p":
 		m.field = 2
 		m.cycleFilter(1)
-		m.note = "Priority " + show(m.filter.Priority) + ". p for the next. v filters category."
+		m.note = "Priority " + show(m.filter.Priority) + ". p for the next. c filters category."
 	case "/":
 		m.filterOn = true
 		m.note = "Left and right pick priority or category. Up and down change it."
@@ -794,26 +796,6 @@ func (m *Model) assignQuick(pri string) (tea.Model, tea.Cmd) {
 		sug.Category = it.Category
 	}
 	sug = model.NormalizeSuggestion(sug)
-	m.note = sug.Priority + "  " + sug.Category
-	m.applyShown(it.ID, sug)
-	return m, m.saveCmd(it.ID, sug, true)
-}
-
-func (m *Model) cycleCategory() (tea.Model, tea.Cmd) {
-	it, ok := m.selected()
-	if !ok {
-		return m, nil
-	}
-	cur := indexOf(model.Categories, it.Category)
-	if it.Category == "" {
-		cur = -1
-	}
-	next := model.Categories[(cur+1)%len(model.Categories)]
-	pri := it.Priority
-	if pri == "" {
-		pri = triage.Quick(it).Priority
-	}
-	sug := model.NormalizeSuggestion(model.Suggestion{Priority: pri, Category: next, Reason: "set from the list"})
 	m.note = sug.Priority + "  " + sug.Category
 	m.applyShown(it.ID, sug)
 	return m, m.saveCmd(it.ID, sug, true)
@@ -1871,25 +1853,4 @@ func listColumns(width int) (idW, titleW, whoW int) {
 		titleW = 14
 	}
 	return idW, titleW, whoW
-}
-
-// rowExtra is the selected request's description, so the list shows more
-// than the clipped title.
-func rowExtra(it model.Item, width int) string {
-	body := strings.TrimSpace(it.Body)
-	body = strings.Join(strings.Fields(body), " ")
-	title := strings.TrimSpace(it.Title)
-	var text string
-	switch {
-	case body != "" && body != title:
-		text = title + " — " + body
-	case title != "":
-		text = title
-	default:
-		return ""
-	}
-	if width < 4 {
-		return ""
-	}
-	return "  " + clipRunes(text, width-2)
 }
