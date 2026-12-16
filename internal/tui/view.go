@@ -171,10 +171,10 @@ func (m *Model) helpLine() string {
 		if m.filterOn {
 			s = "left/right field  up/down value  enter apply  esc back"
 		} else {
-			s = "c category  p priority  f filter  d done  enter reply  esc back"
+			s = "c category  p priority  f filter  d done  z undo  esc back"
 		}
 	case scrDetail:
-		s = "d done  s solve  u status  x clear  esc back  q quit"
+		s = "d done  z undo  s solve  u status  x clear  esc back  q quit"
 	case scrTriage:
 		if m.override {
 			s = "left/right change  up/down row  enter save  esc cancel"

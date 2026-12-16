@@ -417,7 +417,7 @@ func TestFilterKeysUseTheSameBlue(t *testing.T) {
 	m.width = 80
 	m.screen = scrList
 	line := styleHelp(m.helpLine())
-	for _, key := range []string{"c", "p", "f", "d", "enter", "esc"} {
+	for _, key := range []string{"c", "p", "f", "d", "z", "esc"} {
 		if !strings.Contains(line, ansiOption+key+ansiReset) {
 			t.Errorf("%s is not highlighted\n%s", key, line)
 		}

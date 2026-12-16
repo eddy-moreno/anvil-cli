@@ -673,6 +673,8 @@ func (m *Model) detailKey(k string) (tea.Model, tea.Cmd) {
 		return m.openStatus(m.detail)
 	case "d":
 		return m.askFinish()
+	case "z":
+		return m.restoreCleared()
 	case "f":
 		m.pop()
 		if m.screen == scrList {
@@ -1865,8 +1867,12 @@ func menuLine(it model.Item, now time.Time) string {
 	if cat == "" {
 		cat = "-"
 	}
+	who := whoLabel(it)
+	if it.Source == "jira" {
+		who = "reporter " + who
+	}
 	return fmt.Sprintf("> %s  %s  %s  %s  %s  priority %s  category %s  %s",
-		it.ID, it.Source, it.Title, whoLabel(it), model.Age(it.CreatedAt, now), pri, cat, it.Status)
+		it.ID, it.Source, it.Title, who, model.Age(it.CreatedAt, now), pri, cat, it.Status)
 }
 
 func listColumns(width int) (idW, titleW, whoW int) {
